@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Smooth bicycle routing avoiding cobblestones and traffic lights, powered by OpenStreetMap & BRouter.",
+  "description": "Smooth bicycle routing avoiding cobblestones and traffic lights, powered by OpenStreetMap & BRouter (AI-assisted development).",
+  "aiAssisted": true,
+  "aiDisclosure": "This website and its source code were created using Artificial Intelligence (AI-assisted software development). See AI_DISCLOSURE.md.",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

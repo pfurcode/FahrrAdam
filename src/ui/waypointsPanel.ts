@@ -166,6 +166,24 @@ export class WaypointsPanel {
     rowState?.input.focus();
   }
 
+  public ensureInputVisible(waypointId?: string): void {
+    let rowState: RowState | undefined;
+    if (waypointId) {
+      rowState = this.rows.get(waypointId);
+    } else {
+      for (const candidate of this.rows.values()) {
+        if (document.activeElement === candidate.input) {
+          rowState = candidate;
+          break;
+        }
+      }
+    }
+    if (!rowState) return;
+    if (typeof rowState.row.scrollIntoView === 'function') {
+      rowState.row.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  }
+
   public destroy(): void {
     for (const rowState of this.rows.values()) {
       this.cancelSearch(rowState);
@@ -524,6 +542,9 @@ export class WaypointsPanel {
     rowState.listbox.hidden = false;
     rowState.row.classList.add('is-suggestions-open');
     rowState.input.setAttribute('aria-expanded', 'true');
+    if (document.activeElement === rowState.input) {
+      this.ensureInputVisible(rowState.waypointId);
+    }
   }
 
   private openListbox(rowState: RowState, initialIndex: number): void {

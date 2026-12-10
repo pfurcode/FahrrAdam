@@ -154,6 +154,13 @@ FahrrAdam/
 
 ---
 
+## AI Disclosure & German Legal Notice (Impressum)
+
+- **Created with AI:** This website and its source code were created using Artificial Intelligence (AI-assisted software development) under human direction and review. See [`AI_DISCLOSURE.md`](AI_DISCLOSURE.md) and the in-app **Created with AI** disclosure badge for details (EU AI Act / VO (EU) 2024/1689, Art. 50).
+- **German Impressum & Datenschutz (§ 5 DDG / DSGVO):** The app includes an always-reachable **Impressum**, **Datenschutz**, and **KI-Hinweis** dialog (`#impressum`, `#datenschutz`, `#ki-hinweis`). Before deploying publicly in Germany, update your summonable postal address and contact details in [`src/legal/legalConfig.ts`](src/legal/legalConfig.ts).
+
+---
+
 ## License
 
 [MIT](LICENSE)

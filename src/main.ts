@@ -1,3 +1,7 @@
+/**
+ * @ai-generated FahrrAdam — Created with Artificial Intelligence (AI-assisted software development).
+ * See AI_DISCLOSURE.md for full AI transparency details.
+ */
 import './styles/main.css';
 import './styles/navigation.css';
 import {
@@ -40,6 +44,7 @@ import type {
 import { BottomSheetController } from './ui/bottomSheet';
 import { HelpDialog } from './ui/helpDialog';
 import { iconSvg } from './ui/icons';
+import { LegalDialog, type LegalSection } from './ui/legalDialog';
 import { NavigationHud } from './ui/navigationHud';
 import { ResultsPanel } from './ui/resultsPanel';
 import {
@@ -101,6 +106,7 @@ let bottomSheet: BottomSheetController;
 let waypointsPanel: WaypointsPanel;
 let resultsPanel: ResultsPanel;
 let helpDialog: HelpDialog;
+let legalDialog: LegalDialog;
 let navigationHud: NavigationHud;
 
 let navEngine: NavigationEngine | null = null;
@@ -624,6 +630,27 @@ function renderShell(): void {
             </section>
           </div>
         </div>
+
+        <footer class="sidebar-legal-footer" aria-label="Legal and AI disclosure">
+          <button
+            type="button"
+            class="legal-ai-badge"
+            data-legal-open="ai"
+            title="KI-Transparenzhinweis / AI Disclosure"
+          >
+            ${iconSvg('code', 12)}
+            <span>Created with AI</span>
+          </button>
+          <nav class="legal-links" aria-label="Rechtliche Hinweise">
+            <button type="button" class="legal-link-btn" data-legal-open="impressum">
+              Impressum
+            </button>
+            <span class="legal-sep" aria-hidden="true">·</span>
+            <button type="button" class="legal-link-btn" data-legal-open="datenschutz">
+              Datenschutz
+            </button>
+          </nav>
+        </footer>
       </aside>
 
       <main class="map-stage" aria-label="Interactive bicycle map">
@@ -2066,6 +2093,13 @@ function bindEvents(): void {
   document.getElementById('btn-help')?.addEventListener('click', () => helpDialog.open());
   document.getElementById('btn-help-mobile')?.addEventListener('click', () => helpDialog.open());
 
+  document.querySelectorAll<HTMLButtonElement>('[data-legal-open]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const section = (btn.dataset['legalOpen'] ?? 'impressum') as LegalSection;
+      legalDialog.open(section);
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>('[data-demo-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset['demoId'];
@@ -2101,6 +2135,9 @@ function bindEvents(): void {
       window.scrollTo(0, 0);
     }
     syncMapInsets();
+    if (document.activeElement?.classList.contains('wp-input')) {
+      waypointsPanel?.ensureInputVisible();
+    }
   };
 
   window.addEventListener('resize', handleViewportChange);
@@ -2130,7 +2167,7 @@ function bindEvents(): void {
   document.addEventListener('keydown', (e) => {
     if (e.repeat) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (helpDialog.isOpen()) return;
+    if (helpDialog.isOpen() || legalDialog.isOpen()) return;
     if (document.querySelector('.map-context-menu:not([hidden])')) return;
     if (isEditableElement(e.target)) return;
 
@@ -2229,7 +2266,10 @@ function bootstrap(): void {
   updatePreferenceControls();
   renderSavedRoutesList();
 
-  helpDialog = new HelpDialog(document.body);
+  legalDialog = new LegalDialog(document.body);
+  helpDialog = new HelpDialog(document.body, {
+    onOpenLegal: (section) => legalDialog.open(section),
+  });
 
   const mapEl = document.getElementById('map');
   if (!mapEl) throw new Error('Map container missing.');
@@ -2345,10 +2385,18 @@ function bootstrap(): void {
     onPickLocation: (lngLat) => {
       mapController.flyTo(lngLat, 14);
     },
-    onInputFocus: () => {
+    onInputFocus: (waypointId) => {
       if (bottomSheet?.isMobileViewport()) {
         bottomSheet.setDetent('full', true);
       }
+      window.requestAnimationFrame(() => {
+        waypointsPanel.ensureInputVisible(waypointId);
+      });
+      // Re-align after iOS software keyboard animation settles
+      window.setTimeout(() => {
+        bottomSheet?.refresh();
+        waypointsPanel.ensureInputVisible(waypointId);
+      }, 300);
     },
     onAnnounce: announce,
     onUseMyLocation: (wpId) => handleGpsStart(wpId),
@@ -2400,6 +2448,14 @@ function bootstrap(): void {
     // Load the flagship Eimsbüttel -> Elbphilharmonie Hamburg demo on first visit
     // so riders immediately see cobblestone & traffic-light avoidance in action.
     loadDemoRoute('eimsbuettel-hafencity', true);
+  }
+  const hash = window.location.hash.toLowerCase();
+  if (hash === '#impressum') {
+    legalDialog.open('impressum');
+  } else if (hash === '#datenschutz') {
+    legalDialog.open('datenschutz');
+  } else if (hash === '#ki-hinweis' || hash === '#ai') {
+    legalDialog.open('ai');
   }
 }
 

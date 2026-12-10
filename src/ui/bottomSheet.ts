@@ -9,6 +9,45 @@
 
 export type SheetDetent = 'peek' | 'half' | 'full';
 
+export interface VisualViewportMetrics {
+  /** Visible viewport height in CSS px (area above software keyboard) */
+  visibleHeight: number;
+  /** Bottom inset in CSS px between layout viewport bottom and visual viewport bottom */
+  bottomInset: number;
+  /** Visual viewport top offset relative to layout viewport */
+  topOffset: number;
+  /** True when a software keyboard is open (bottom inset >= 100px) */
+  isKeyboardOpen: boolean;
+}
+
+const KEYBOARD_INSET_THRESHOLD_PX = 100;
+
+export function computeVisualViewportMetrics(
+  layoutHeight: number,
+  vv?: Pick<VisualViewport, 'height' | 'offsetTop'> | null,
+): VisualViewportMetrics {
+  const safeLayout = Number.isFinite(layoutHeight) && layoutHeight > 0 ? layoutHeight : 0;
+  if (!vv || !Number.isFinite(vv.height) || vv.height <= 0) {
+    return {
+      visibleHeight: Math.round(safeLayout),
+      bottomInset: 0,
+      topOffset: 0,
+      isKeyboardOpen: false,
+    };
+  }
+
+  const topOffset = Math.max(0, Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0);
+  const visibleHeight = Math.round(safeLayout > 0 ? Math.min(vv.height, safeLayout) : vv.height);
+  const bottomInset = Math.max(0, Math.round(safeLayout - (topOffset + vv.height)));
+
+  return {
+    visibleHeight,
+    bottomInset,
+    topOffset: Math.round(topOffset),
+    isKeyboardOpen: bottomInset >= KEYBOARD_INSET_THRESHOLD_PX,
+  };
+}
+
 export interface BottomSheetOptions {
   sheetEl: HTMLElement;
   dragZoneEls: HTMLElement[];
@@ -50,6 +89,7 @@ export class BottomSheetController {
   private readonly reducedMotionMedia: MediaQueryList;
 
   private detent: SheetDetent;
+  private keyboardOpen = false;
   private destroyed = false;
 
   // Active gesture state
@@ -101,6 +141,10 @@ export class BottomSheetController {
     return window.innerWidth < this.breakpointPx;
   }
 
+  public isKeyboardOpen(): boolean {
+    return this.keyboardOpen;
+  }
+
   public setDetent(detent: SheetDetent, animate = true): void {
     if (this.destroyed) return;
     this.applyDetent(detent, animate, false);
@@ -148,17 +192,33 @@ export class BottomSheetController {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   }
 
+  private getViewportMetrics(): VisualViewportMetrics {
+    const layoutHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    return computeVisualViewportMetrics(layoutHeight, window.visualViewport);
+  }
+
   private getViewportHeightPx(): number {
-    const vv = window.visualViewport?.height;
-    const ih = window.innerHeight;
-    return Math.round(vv && vv > 0 ? Math.min(vv, ih) : ih);
+    return this.getViewportMetrics().visibleHeight;
   }
 
   private getSheetHeightPx(): number {
-    const vh = this.getViewportHeightPx();
-    const targetFull = Math.max(260, Math.round(vh * 0.91));
+    const metrics = this.getViewportMetrics();
+    const vh = metrics.visibleHeight;
+    // When the iOS virtual keyboard is open, fill almost the entire visual viewport
+    // above the keyboard so address inputs and autocomplete suggestions stay unobstructed.
+    const targetFull = metrics.isKeyboardOpen
+      ? Math.max(200, Math.round(vh - 8))
+      : Math.max(260, Math.round(vh * 0.91));
     this.sheetEl.style.setProperty('--sheet-height', `${targetFull}px`);
     return targetFull;
+  }
+
+  private syncKeyboardInset(metrics: VisualViewportMetrics): void {
+    this.keyboardOpen = metrics.isKeyboardOpen;
+    const insetValue = `${metrics.bottomInset}px`;
+    this.sheetEl.style.setProperty('--keyboard-inset', insetValue);
+    document.documentElement.style.setProperty('--keyboard-inset', insetValue);
+    this.sheetEl.classList.toggle('is-keyboard-open', metrics.isKeyboardOpen);
   }
 
   private computeDetentVisibleHeights(): Record<SheetDetent, number> {
@@ -198,6 +258,9 @@ export class BottomSheetController {
   private applyDetent(detent: SheetDetent, animate: boolean, forceNotify: boolean): void {
     const prev = this.detent;
     this.detent = detent;
+
+    const metrics = this.getViewportMetrics();
+    this.syncKeyboardInset(metrics);
 
     if (!this.isMobileViewport()) {
       this.sheetEl.classList.remove('is-dragging', 'is-no-transition');

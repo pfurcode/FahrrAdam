@@ -423,7 +423,7 @@ textarea {
 .sidebar {
   position: fixed;
   inset-inline: 0;
-  bottom: 0;
+  bottom: var(--keyboard-inset, 0px);
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -861,10 +861,15 @@ textarea {
     overflow: hidden;
   }
 
-  .sidebar[data-detent="peek"] .sidebar-scroll {
+  .sidebar[data-detent="peek"] .sidebar-scroll,
+  .sidebar[data-detent="peek"] .sidebar-legal-footer {
     opacity: 0;
     pointer-events: none;
     overflow: hidden;
+  }
+
+  .sidebar[data-detent="peek"] .sidebar-legal-footer {
+    display: none;
   }
 
   .mode-switcher {
@@ -876,6 +881,37 @@ textarea {
     min-block-size: 34px;
     padding: 0.24rem 0.65rem;
     font-size: 0.8rem;
+  }
+
+  /* iOS virtual keyboard open: compact non-essential chrome so address inputs
+     and autocomplete suggestions stay clearly visible above the keyboard */
+  .sidebar.is-keyboard-open .mode-switcher,
+  .sidebar.is-keyboard-open .sheet-peek-bar,
+  .sidebar.is-keyboard-open .sidebar-legal-footer {
+    display: none;
+  }
+
+  .sidebar.is-keyboard-open .sheet-chrome {
+    padding-bottom: 0.42rem;
+  }
+
+  .sidebar.is-keyboard-open .sidebar-scroll {
+    padding-bottom: calc(var(--sheet-offset-y, 0px) + 9rem);
+    scroll-padding-bottom: 9rem;
+  }
+
+  .sidebar.is-keyboard-open .wp-suggestions {
+    max-block-size: min(12.5rem, 36dvh);
+  }
+
+  /* Keep legal & AI disclosure footer pinned to the bottom of the visible viewport in half & full detents */
+  .sidebar-legal-footer {
+    transform: translate3d(0, calc(-1 * var(--sheet-offset-y, 0px)), 0);
+    transition: opacity var(--dur-fast) ease;
+  }
+
+  .sidebar.is-dragging .sidebar-legal-footer {
+    opacity: 0;
   }
 }
 
@@ -889,8 +925,8 @@ textarea {
   overscroll-behavior: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  padding: 0.72rem max(0.95rem, var(--sar)) calc(var(--sheet-offset-y, 0px) + 2.25rem + var(--sab)) max(0.95rem, var(--sal));
-  scroll-padding-bottom: calc(var(--sheet-offset-y, 0px) + 2.5rem + var(--sab));
+  padding: 0.72rem max(0.95rem, var(--sar)) calc(var(--sheet-offset-y, 0px) + 3.5rem + var(--sab)) max(0.95rem, var(--sal));
+  scroll-padding-bottom: calc(var(--sheet-offset-y, 0px) + 3.75rem + var(--sab));
   scrollbar-width: thin;
   transition: opacity var(--dur-fast) ease;
 }
@@ -948,11 +984,146 @@ textarea {
   text-align: center;
 }
 
+/* Persistent Legal & AI Transparency Footer (§ 5 DDG + EU AI Act Art. 50) */
+.sidebar-legal-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.65rem;
+  padding: 0.48rem max(0.95rem, var(--sar)) max(0.5rem, var(--sab)) max(0.95rem, var(--sal));
+  border-top: 0.5px solid var(--border-color);
+  background: var(--bg-glass-strong);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.legal-ai-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-block-size: 26px;
+  padding: 0.14rem 0.52rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--brand-soft-border);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 0.7rem;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.legal-ai-badge:hover {
+  background: var(--brand);
+  color: var(--brand-text);
+}
+
+.legal-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.legal-link-btn {
+  padding: 0.2rem 0.25rem;
+  min-block-size: 26px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease;
+}
+
+.legal-link-btn:hover {
+  color: var(--brand);
+  text-decoration: underline;
+}
+
+.legal-sep {
+  color: var(--text-tertiary);
+}
+
+/* Legal & AI Disclosure Modal Dialog Additions */
+.legal-jump-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  padding: 0.55rem 1.05rem;
+  border-bottom: 0.5px solid var(--border-color);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.legal-jump-btn {
+  min-block-size: 30px;
+  padding: 0.22rem 0.65rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 640;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.legal-jump-btn:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand-soft-border);
+  color: var(--brand);
+}
+
+.legal-address {
+  margin: 0;
+  font-style: normal;
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.legal-subheading {
+  margin: 0.78rem 0 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.legal-card--ai {
+  border-color: var(--brand-soft-border);
+  background: linear-gradient(180deg, var(--brand-soft) 0%, var(--bg-card) 48%);
+}
+
+.legal-text-gap {
+  margin-top: 0.5rem;
+}
+
+.legal-basis {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+
+.legal-services-list {
+  margin-top: 0.45rem;
+}
+
+.help-legal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  margin-top: 0.65rem;
+}
+
 /* Desktop & Landscape Phone Floating Apple Maps Glass Panel (>= 860px) */
 @media (min-width: 860px) {
   .sidebar {
     position: absolute;
-    inset-block: max(12px, var(--sat)) max(12px, var(--sab));
+    inset-block: max(12px, var(--sat)) max(12px, calc(var(--sab) + var(--keyboard-inset, 0px)));
     inset-inline-start: max(12px, var(--sal));
     inset-inline-end: auto;
     inline-size: clamp(320px, 38vw, 396px);
@@ -1039,6 +1210,7 @@ textarea {
   align-items: center;
   min-block-size: 3.1rem;
   padding-inline-end: 0.45rem;
+  scroll-margin-top: 0.75rem;
 }
 
 .waypoint-row.is-suggestions-open {

@@ -1,10 +1,15 @@
 import { iconSvg } from './icons';
+import type { LegalSection } from './legalDialog';
+
+export interface HelpDialogOptions {
+  onOpenLegal?: (section: LegalSection) => void;
+}
 
 export class HelpDialog {
   private dialog: HTMLDialogElement;
   private pointerDownOutside = false;
 
-  constructor(host: HTMLElement = document.body) {
+  constructor(host: HTMLElement = document.body, options: HelpDialogOptions = {}) {
     this.dialog = document.createElement('dialog');
     this.dialog.id = 'help-dialog';
     this.dialog.className = 'help-dialog';
@@ -135,6 +140,22 @@ export class HelpDialog {
               <li>Switch between <strong>System</strong>, <strong>Light</strong>, and <strong>Dark</strong> appearance in the Ride Feel tab for bright-sunlight or night-ride legibility.</li>
             </ul>
           </section>
+
+          <section class="help-card legal-card--ai">
+            <h2 class="help-section-title">
+              ${iconSvg('code', 15)}
+              <span>AI Disclosure &amp; German Legal Notice</span>
+            </h2>
+            <p class="help-text">
+              This website and its source code were created with the assistance of Artificial Intelligence
+              (AI-assisted software development) under human review.
+            </p>
+            <div class="help-legal-actions">
+              <button type="button" class="btn btn--sm btn--pill" data-open-legal="impressum">Impressum (§ 5 DDG)</button>
+              <button type="button" class="btn btn--sm btn--pill" data-open-legal="datenschutz">Datenschutz</button>
+              <button type="button" class="btn btn--sm btn--pill" data-open-legal="ai">KI-Hinweis</button>
+            </div>
+          </section>
         </div>
 
         <footer class="help-dialog-footer">
@@ -144,6 +165,14 @@ export class HelpDialog {
         </footer>
       </div>
     `;
+
+    this.dialog.querySelectorAll<HTMLButtonElement>('[data-open-legal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const section = (btn.dataset['openLegal'] ?? 'impressum') as LegalSection;
+        this.close();
+        options.onOpenLegal?.(section);
+      });
+    });
 
     // Fallback for browsers without native <dialog closedby="any"> support (e.g. Safari).
     // Checks pointer coordinates on both pointerdown and pointerup so text-selection drags never dismiss.

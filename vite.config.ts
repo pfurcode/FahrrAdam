@@ -1,3 +1,6 @@
+/**
+ * @ai-generated Created with Artificial Intelligence (AI-assisted development).
+ */
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
@@ -9,6 +12,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 1100,
     rollupOptions: {
       output: {
+        banner:
+          '/*! FahrrAdam — Created with Artificial Intelligence (AI-assisted software development). MIT License. */',
         manualChunks(id) {
           if (id.includes('node_modules/maplibre-gl')) {
             return 'maplibre';
