@@ -28,24 +28,55 @@ export interface ResultsPanelState {
 export interface ResultsPanelCallbacks {
   onSelectRoute: (routeId: RouteId) => void;
   onHighlightCategory: (category: SurfaceCategory | null) => void;
+  onFocusCategorySegment?: (
+    category: SurfaceCategory,
+  ) => { index: number; total: number } | null;
   onHoverPoint: (lngLat: LngLat | null) => void;
+  onHoverCue?: (cue: TurnInstruction | null) => void;
   onFlyTo: (lngLat: LngLat, zoom?: number) => void;
   onExportGpx: (route: AnalyzedRoute) => void;
   onExportGeoJson: (route: AnalyzedRoute) => void;
   onShare: () => void;
   onToggleFavorite: (route: AnalyzedRoute) => void;
+  onRetry?: () => void;
 }
 
 const SURFACE_CATEGORIES: ReadonlyArray<{
   key: SurfaceCategory;
   label: string;
+  shortLabel: string;
   swatch: string;
 }> = [
-  { key: 'smooth', label: 'Smooth asphalt/concrete', swatch: 'var(--surface-smooth)' },
-  { key: 'paving_stones', label: 'Paving stones', swatch: 'var(--surface-pavers)' },
-  { key: 'cobblestone', label: 'Cobblestone / rough', swatch: 'var(--surface-cobble)' },
-  { key: 'unpaved', label: 'Unpaved / gravel', swatch: 'var(--surface-unpaved)' },
-  { key: 'unknown', label: 'Untagged in OSM', swatch: 'var(--surface-unknown)' },
+  {
+    key: 'smooth',
+    label: 'Smooth asphalt/concrete',
+    shortLabel: 'Smooth',
+    swatch: 'var(--surface-smooth)',
+  },
+  {
+    key: 'paving_stones',
+    label: 'Paving stones',
+    shortLabel: 'Paving stones',
+    swatch: 'var(--surface-pavers)',
+  },
+  {
+    key: 'cobblestone',
+    label: 'Cobblestone / rough',
+    shortLabel: 'Cobblestone',
+    swatch: 'var(--surface-cobble)',
+  },
+  {
+    key: 'unpaved',
+    label: 'Unpaved / gravel',
+    shortLabel: 'Unpaved',
+    swatch: 'var(--surface-unpaved)',
+  },
+  {
+    key: 'unknown',
+    label: 'Untagged in OSM',
+    shortLabel: 'Untagged',
+    swatch: 'var(--surface-unknown)',
+  },
 ];
 
 function maneuverIcon(maneuver: TurnManeuver): string {
@@ -129,13 +160,18 @@ interface ComparisonDom {
   tabStandard: HTMLButtonElement;
   tabStandardMetric: HTMLSpanElement;
   tabStandardSub: HTMLSpanElement;
+  statCobbleBtn: HTMLButtonElement;
   statCobble: HTMLSpanElement;
+  statCobbleHint: HTMLSpanElement;
   statLights: HTMLSpanElement;
   statScore: HTMLSpanElement;
   statClimb: HTMLSpanElement;
   surfaceBar: HTMLDivElement;
-  barSegments: Map<SurfaceCategory, HTMLButtonElement>;
+  barSegments: Map<SurfaceCategory, HTMLSpanElement>;
   legendButtons: Map<SurfaceCategory, { btn: HTMLButtonElement; val: HTMLSpanElement }>;
+  highlightBar: HTMLDivElement;
+  highlightLabel: HTMLSpanElement;
+  highlightJumpBtn: HTMLButtonElement;
   coverageNote: HTMLParagraphElement;
   elevationHost: HTMLDivElement;
   cuesDetails: HTMLDetailsElement;
@@ -154,6 +190,7 @@ export class ResultsPanel {
   private lastRenderedRouteRef: AnalyzedRoute | null = null;
   private pinnedCategory: SurfaceCategory | null = null;
   private hoveredCategory: SurfaceCategory | null = null;
+  private lastFocusedSegment: { index: number; total: number } | null = null;
 
   constructor(container: HTMLElement, callbacks: ResultsPanelCallbacks) {
     this.container = container;
@@ -183,12 +220,23 @@ export class ResultsPanel {
 
     if (state.error) {
       this.hideComparison();
+      this.clearHighlight();
       this.statusSlot.hidden = false;
       this.statusSlot.innerHTML = `
         <div class="status-banner status-banner--error" role="alert">
-          <span>⚠️ ${escapeHtml(state.error)}</span>
+          <span class="error-banner-text">⚠️ ${escapeHtml(state.error)}</span>
+          ${
+            this.callbacks.onRetry
+              ? '<button type="button" class="btn btn--sm error-retry-btn" id="btn-retry-route">↻ Retry</button>'
+              : ''
+          }
         </div>
       `;
+      this.statusSlot
+        .querySelector<HTMLButtonElement>('#btn-retry-route')
+        ?.addEventListener('click', () => {
+          this.callbacks.onRetry?.();
+        });
       return;
     }
 
@@ -216,6 +264,11 @@ export class ResultsPanel {
     const active = state.activeRouteId === 'smooth' ? smooth : standard;
     const total = Math.max(1, active.distanceMeters);
 
+    // Auto-clear pinned category if the newly active route has 0 m of that category
+    if (this.pinnedCategory !== null && active.surfaceStats[this.pinnedCategory] <= 0) {
+      this.clearHighlight();
+    }
+
     dom.scoreBadge.textContent = `Score ${active.smoothnessScore}/100`;
     dom.savingsBanner.textContent = buildSavingsText(smooth, standard, state.prefs);
 
@@ -231,10 +284,11 @@ export class ResultsPanel {
     dom.tabStandardSub.textContent = `${Math.round(standard.surfaceStats.cobblestone)} m cobble · ${standard.trafficLightJunctions.length} lights`;
 
     // Key stats with WCAG AA high-contrast text classes
+    const cobbleMeters = active.surfaceStats.cobblestone;
     const cobbleClass =
-      active.surfaceStats.cobblestone < 25
+      cobbleMeters < 25
         ? 'stat-value--good'
-        : active.surfaceStats.cobblestone < 200
+        : cobbleMeters < 200
           ? 'stat-value--warn'
           : 'stat-value--bad';
     const scoreClass =
@@ -244,8 +298,14 @@ export class ResultsPanel {
           ? 'stat-value--warn'
           : 'stat-value--bad';
 
-    dom.statCobble.textContent = formatDistance(active.surfaceStats.cobblestone);
+    dom.statCobble.textContent = formatDistance(cobbleMeters);
     dom.statCobble.className = `stat-value ${cobbleClass}`;
+    const hasCobble = cobbleMeters > 0;
+    dom.statCobbleBtn.disabled = !hasCobble;
+    dom.statCobbleBtn.title = hasCobble
+      ? 'Click to highlight and jump to cobblestone segments on the map'
+      : 'No cobblestone segments on this route';
+    dom.statCobbleHint.hidden = !hasCobble;
 
     dom.statLights.textContent = String(active.trafficLightJunctions.length);
 
@@ -254,23 +314,21 @@ export class ResultsPanel {
 
     dom.statClimb.textContent = `↗ ${Math.round(active.ascendMeters)} m`;
 
-    // Interactive surface stacked bar & legend (patched in-place to preserve focus)
+    // Visual-only surface stacked bar + interactive legend (patched in-place to preserve focus)
+    const barSummaryParts: string[] = [];
     for (const c of SURFACE_CATEGORIES) {
       const meters = active.surfaceStats[c.key];
       const pct = (meters / total) * 100;
-      const segBtn = dom.barSegments.get(c.key);
-      if (segBtn) {
+      const segSpan = dom.barSegments.get(c.key);
+      if (segSpan) {
         if (pct <= 0.1) {
-          segBtn.hidden = true;
-          segBtn.style.width = '0%';
+          segSpan.hidden = true;
+          segSpan.style.width = '0%';
         } else {
-          segBtn.hidden = false;
-          segBtn.style.width = `${pct.toFixed(2)}%`;
-          segBtn.title = `${c.label}: ${formatDistance(meters)} (${Math.round(pct)}%) — click to highlight on map`;
-          segBtn.setAttribute(
-            'aria-label',
-            `Highlight ${c.label}: ${formatDistance(meters)}`,
-          );
+          segSpan.hidden = false;
+          segSpan.style.width = `${pct.toFixed(2)}%`;
+          segSpan.title = `${c.label}: ${formatDistance(meters)} (${Math.round(pct)}%)`;
+          barSummaryParts.push(`${c.shortLabel} ${Math.round(pct)}%`);
         }
       }
 
@@ -278,9 +336,16 @@ export class ResultsPanel {
       if (legendEntry) {
         const showItem = meters > 0 || c.key === 'smooth' || c.key === 'cobblestone';
         legendEntry.btn.hidden = !showItem;
+        legendEntry.btn.disabled = meters <= 0;
         legendEntry.val.textContent = `${formatDistance(meters)} (${Math.round(pct)}%)`;
       }
     }
+    dom.surfaceBar.setAttribute(
+      'aria-label',
+      barSummaryParts.length > 0
+        ? `Surface distribution: ${barSummaryParts.join(', ')}`
+        : 'Surface quality distribution',
+    );
 
     this.syncHighlightClasses();
 
@@ -303,6 +368,8 @@ export class ResultsPanel {
     // Only re-render ElevationChart & Turn Cues when the active route object actually changed
     if (this.lastRenderedRouteRef !== active) {
       this.lastRenderedRouteRef = active;
+      this.lastFocusedSegment = null;
+      this.syncHighlightBar();
       this.ensureElevationChart(dom.elevationHost).render(active);
       this.renderTurnCues(dom, active.turnInstructions);
     }
@@ -330,6 +397,7 @@ export class ResultsPanel {
     const hadHighlight = this.pinnedCategory !== null || this.hoveredCategory !== null;
     this.pinnedCategory = null;
     this.hoveredCategory = null;
+    this.lastFocusedSegment = null;
     if (hadHighlight) {
       this.callbacks.onHighlightCategory(null);
     }
@@ -338,6 +406,24 @@ export class ResultsPanel {
 
   private getEffectiveHighlight(): SurfaceCategory | null {
     return this.pinnedCategory ?? this.hoveredCategory;
+  }
+
+  private syncHighlightBar(): void {
+    if (!this.dom) return;
+    if (!this.pinnedCategory) {
+      this.dom.highlightBar.hidden = true;
+      return;
+    }
+
+    const catMeta = SURFACE_CATEGORIES.find((c) => c.key === this.pinnedCategory);
+    this.dom.highlightBar.hidden = false;
+    this.dom.highlightLabel.textContent = `Highlighting: ${catMeta?.shortLabel ?? this.pinnedCategory}`;
+
+    if (this.lastFocusedSegment && this.lastFocusedSegment.total > 0) {
+      this.dom.highlightJumpBtn.textContent = `Next (${this.lastFocusedSegment.index + 1}/${this.lastFocusedSegment.total})`;
+    } else {
+      this.dom.highlightJumpBtn.textContent = 'Jump to segment';
+    }
   }
 
   private syncHighlightClasses(): void {
@@ -349,11 +435,10 @@ export class ResultsPanel {
       const isDimmed = effective !== null && !isHighlighted;
       const isPinned = this.pinnedCategory === c.key;
 
-      const segBtn = this.dom.barSegments.get(c.key);
-      if (segBtn) {
-        segBtn.setAttribute('aria-pressed', String(isPinned));
-        segBtn.classList.toggle('is-highlighted', isHighlighted);
-        segBtn.classList.toggle('is-dimmed', isDimmed);
+      const segSpan = this.dom.barSegments.get(c.key);
+      if (segSpan) {
+        segSpan.classList.toggle('is-highlighted', isHighlighted);
+        segSpan.classList.toggle('is-dimmed', isDimmed);
       }
 
       const legendEntry = this.dom.legendButtons.get(c.key);
@@ -363,12 +448,33 @@ export class ResultsPanel {
         legendEntry.btn.classList.toggle('is-dimmed', isDimmed);
       }
     }
+
+    this.syncHighlightBar();
   }
 
   private togglePinCategory(category: SurfaceCategory): void {
+    const active = this.getActiveRoute();
+    if (active && active.surfaceStats[category] <= 0) return;
+
     this.pinnedCategory = this.pinnedCategory === category ? null : category;
+    this.lastFocusedSegment = null;
     this.syncHighlightClasses();
     this.callbacks.onHighlightCategory(this.getEffectiveHighlight());
+  }
+
+  private jumpToPinnedOrCategory(category: SurfaceCategory): void {
+    const active = this.getActiveRoute();
+    if (!active || active.surfaceStats[category] <= 0) return;
+
+    if (this.pinnedCategory !== category) {
+      this.pinnedCategory = category;
+      this.lastFocusedSegment = null;
+      this.callbacks.onHighlightCategory(category);
+    }
+
+    const res = this.callbacks.onFocusCategorySegment?.(category) ?? null;
+    this.lastFocusedSegment = res;
+    this.syncHighlightClasses();
   }
 
   private previewHoverCategory(category: SurfaceCategory | null): void {
@@ -468,15 +574,38 @@ export class ResultsPanel {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cue-item';
+      const legText =
+        cue.segmentDistanceMeters > 0
+          ? `<span class="cue-leg">for ${escapeHtml(formatDistance(cue.segmentDistanceMeters))}</span>`
+          : '';
       btn.innerHTML = `
         <span class="cue-icon" aria-hidden="true">${maneuverIcon(cue.maneuver)}</span>
-        <span class="cue-text">${escapeHtml(cue.text)}</span>
+        <span class="cue-main">
+          <span class="cue-text">${escapeHtml(cue.text)}</span>
+          ${legText}
+        </span>
         <span class="cue-meta">
           <span class="cue-surface-dot surface-bar-seg--${cue.surfaceCategory}" aria-hidden="true"></span>
           <span>${escapeHtml(formatDistance(cue.distanceFromStartMeters))}</span>
         </span>
       `;
+
+      const handleEnter = () => {
+        this.callbacks.onHoverCue?.(cue);
+        this.setExternalHoverDistance(cue.distanceFromStartMeters);
+      };
+      const handleLeave = () => {
+        this.callbacks.onHoverCue?.(null);
+        this.setExternalHoverDistance(null);
+      };
+
+      btn.addEventListener('mouseenter', handleEnter);
+      btn.addEventListener('focus', handleEnter);
+      btn.addEventListener('mouseleave', handleLeave);
+      btn.addEventListener('blur', handleLeave);
       btn.addEventListener('click', () => {
+        this.callbacks.onHoverCue?.(cue);
+        this.setExternalHoverDistance(cue.distanceFromStartMeters);
         this.callbacks.onFlyTo({ lng: cue.lng, lat: cue.lat }, 16.5);
       });
       dom.cuesList.append(btn);
@@ -520,10 +649,11 @@ export class ResultsPanel {
       </div>
 
       <div class="stats-grid">
-        <div class="stat-box">
+        <button type="button" class="stat-box stat-box--action" data-ref="stat-cobble-btn">
           <span class="stat-label">Cobblestone</span>
           <span class="stat-value" data-ref="stat-cobble"></span>
-        </div>
+          <span class="stat-action-hint" data-ref="stat-cobble-hint" hidden>Inspect →</span>
+        </button>
         <div class="stat-box">
           <span class="stat-label">Traffic lights</span>
           <span class="stat-value" data-ref="stat-lights"></span>
@@ -539,8 +669,15 @@ export class ResultsPanel {
       </div>
 
       <div class="surface-breakdown">
-        <div class="surface-bar" data-ref="surface-bar" role="group" aria-label="Surface quality distribution — click to highlight on map"></div>
-        <div class="surface-legend" data-ref="surface-legend" role="group" aria-label="Surface categories"></div>
+        <div class="surface-bar" data-ref="surface-bar" role="img" aria-label="Surface quality distribution"></div>
+        <div class="surface-legend" data-ref="surface-legend" role="group" aria-label="Highlight surface category on map"></div>
+        <div class="highlight-bar" data-ref="highlight-bar" hidden>
+          <span class="highlight-bar__label" data-ref="highlight-label"></span>
+          <div class="highlight-bar__actions">
+            <button type="button" class="btn btn--sm" data-ref="highlight-jump">Jump to segment</button>
+            <button type="button" class="btn btn--sm" data-ref="highlight-clear">Clear</button>
+          </div>
+        </div>
         <p class="control-hint" data-ref="coverage-note" hidden></p>
       </div>
 
@@ -569,23 +706,18 @@ export class ResultsPanel {
 
     const surfaceBar = root.querySelector<HTMLDivElement>('[data-ref="surface-bar"]')!;
     const surfaceLegend = root.querySelector<HTMLDivElement>('[data-ref="surface-legend"]')!;
-    const barSegments = new Map<SurfaceCategory, HTMLButtonElement>();
+    const barSegments = new Map<SurfaceCategory, HTMLSpanElement>();
     const legendButtons = new Map<
       SurfaceCategory,
       { btn: HTMLButtonElement; val: HTMLSpanElement }
     >();
 
     for (const c of SURFACE_CATEGORIES) {
-      const segBtn = document.createElement('button');
-      segBtn.type = 'button';
-      segBtn.className = `surface-bar-seg surface-bar-seg--${c.key}`;
-      segBtn.dataset['category'] = c.key;
-      segBtn.setAttribute('aria-pressed', 'false');
-      segBtn.addEventListener('click', () => this.togglePinCategory(c.key));
-      segBtn.addEventListener('mouseenter', () => this.previewHoverCategory(c.key));
-      segBtn.addEventListener('mouseleave', () => this.previewHoverCategory(null));
-      surfaceBar.append(segBtn);
-      barSegments.set(c.key, segBtn);
+      const segSpan = document.createElement('span');
+      segSpan.className = `surface-bar-seg surface-bar-seg--${c.key}`;
+      segSpan.dataset['category'] = c.key;
+      surfaceBar.append(segSpan);
+      barSegments.set(c.key, segSpan);
 
       const legendBtn = document.createElement('button');
       legendBtn.type = 'button';
@@ -601,7 +733,9 @@ export class ResultsPanel {
       `;
       const valEl = legendBtn.querySelector<HTMLSpanElement>('.legend-val')!;
       legendBtn.addEventListener('click', () => this.togglePinCategory(c.key));
-      legendBtn.addEventListener('mouseenter', () => this.previewHoverCategory(c.key));
+      legendBtn.addEventListener('mouseenter', () => {
+        if (!legendBtn.disabled) this.previewHoverCategory(c.key);
+      });
       legendBtn.addEventListener('mouseleave', () => this.previewHoverCategory(null));
       surfaceLegend.append(legendBtn);
       legendButtons.set(c.key, { btn: legendBtn, val: valEl });
@@ -610,9 +744,26 @@ export class ResultsPanel {
     const tabSmooth = root.querySelector<HTMLButtonElement>('#tab-smooth')!;
     const tabStandard = root.querySelector<HTMLButtonElement>('#tab-standard')!;
     const btnFavorite = root.querySelector<HTMLButtonElement>('#btn-favorite')!;
+    const statCobbleBtn = root.querySelector<HTMLButtonElement>('[data-ref="stat-cobble-btn"]')!;
+    const highlightJumpBtn = root.querySelector<HTMLButtonElement>('[data-ref="highlight-jump"]')!;
+    const highlightClearBtn = root.querySelector<HTMLButtonElement>('[data-ref="highlight-clear"]')!;
 
     tabSmooth.addEventListener('click', () => this.callbacks.onSelectRoute('smooth'));
     tabStandard.addEventListener('click', () => this.callbacks.onSelectRoute('standard'));
+
+    statCobbleBtn.addEventListener('click', () => {
+      this.jumpToPinnedOrCategory('cobblestone');
+    });
+
+    highlightJumpBtn.addEventListener('click', () => {
+      if (this.pinnedCategory) {
+        this.jumpToPinnedOrCategory(this.pinnedCategory);
+      }
+    });
+
+    highlightClearBtn.addEventListener('click', () => {
+      this.clearHighlight();
+    });
 
     root.querySelector<HTMLButtonElement>('#btn-export-gpx')?.addEventListener('click', () => {
       const active = this.getActiveRoute();
@@ -641,13 +792,18 @@ export class ResultsPanel {
       tabStandard,
       tabStandardMetric: root.querySelector<HTMLSpanElement>('[data-ref="standard-metric"]')!,
       tabStandardSub: root.querySelector<HTMLSpanElement>('[data-ref="standard-sub"]')!,
+      statCobbleBtn,
       statCobble: root.querySelector<HTMLSpanElement>('[data-ref="stat-cobble"]')!,
+      statCobbleHint: root.querySelector<HTMLSpanElement>('[data-ref="stat-cobble-hint"]')!,
       statLights: root.querySelector<HTMLSpanElement>('[data-ref="stat-lights"]')!,
       statScore: root.querySelector<HTMLSpanElement>('[data-ref="stat-score"]')!,
       statClimb: root.querySelector<HTMLSpanElement>('[data-ref="stat-climb"]')!,
       surfaceBar,
       barSegments,
       legendButtons,
+      highlightBar: root.querySelector<HTMLDivElement>('[data-ref="highlight-bar"]')!,
+      highlightLabel: root.querySelector<HTMLSpanElement>('[data-ref="highlight-label"]')!,
+      highlightJumpBtn,
       coverageNote: root.querySelector<HTMLParagraphElement>('[data-ref="coverage-note"]')!,
       elevationHost: root.querySelector<HTMLDivElement>('[data-ref="elevation-host"]')!,
       cuesDetails: root.querySelector<HTMLDetailsElement>('[data-ref="cues-details"]')!,

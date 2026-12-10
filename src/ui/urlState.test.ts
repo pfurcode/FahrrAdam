@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFS } from '../routing/profileBuilder';
 import type { RoutingPrefs, Waypoint } from '../types';
-import { decodeStateFromUrl, encodeStateToUrl } from './urlState';
+import {
+  decodeStateFromSearch,
+  decodeStateFromUrl,
+  encodeStateToUrl,
+} from './urlState';
 
 function setMockLocation(urlStr: string): void {
   const parsed = new URL(urlStr);
@@ -96,5 +100,41 @@ describe('urlState', () => {
       ...DEFAULT_PREFS,
       cobblestoneAversion: 90,
     });
+  });
+
+  it('never emits NaN when encoding NaN preferences and falls back to DEFAULT_PREFS', () => {
+    const encoded = encodeStateToUrl(
+      [
+        { id: 'wp-1', lat: 53.5504, lng: 9.9924, label: 'Start' },
+        { id: 'wp-2', lat: 53.5528, lng: 9.9325, label: 'End' },
+      ],
+      {
+        ...DEFAULT_PREFS,
+        cobblestoneAversion: Number.NaN,
+        trafficLightAversion: Number.NaN,
+      },
+      'https://fahrradam.app/',
+    );
+
+    expect(encoded).not.toContain('NaN');
+    const parsed = new URL(encoded);
+    const decoded = decodeStateFromSearch(parsed.search);
+    expect(decoded?.prefs.cobblestoneAversion).toBe(DEFAULT_PREFS.cobblestoneAversion);
+    expect(decoded?.prefs.trafficLightAversion).toBe(DEFAULT_PREFS.trafficLightAversion);
+  });
+
+  it('decodes legacy unencoded percent signs in labels without throwing URIError', () => {
+    const decoded = decodeStateFromSearch(
+      '?pts=53.5504,9.9924;53.5528,9.9325&labels=100%25%20Smooth|50%25Rough',
+    );
+    expect(decoded).not.toBeNull();
+    expect(decoded?.waypoints[0].label).toBe('100% Smooth');
+
+    // Malformed % sequence after URLSearchParams decoding (e.g. %ZZ passed to decodeURIComponent)
+    const legacyDecoded = decodeStateFromSearch(
+      '?pts=53.5504,9.9924;53.5528,9.9325&labels=100%25%20Smooth|100%25ZZ%20Raw',
+    );
+    expect(legacyDecoded).not.toBeNull();
+    expect(legacyDecoded?.waypoints[1].label).toBe('100%ZZ Raw');
   });
 });

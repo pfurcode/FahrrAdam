@@ -8,6 +8,7 @@ import {
   loadRecentRoutes,
   loadSavedPrefs,
   recordRecentRoute,
+  routeFingerprint,
   savePrefs,
   toggleFavoriteRoute,
 } from './routeStorage';
@@ -162,7 +163,31 @@ describe('routeStorage', () => {
     expect(loadFavoriteRoutes()).toHaveLength(12);
   });
 
-  it('round-trips saved routing preferences', () => {
+  it('assigns id="wp-end" to Destination when an empty intermediate via slot is filtered out', () => {
+    const withEmptyVia: Waypoint[] = [
+      { id: 'wp-start', lng: 9.9518, lat: 53.5759, label: 'Osterstraße' },
+      { id: 'wp-via-1', lng: Number.NaN, lat: Number.NaN, label: '' },
+      { id: 'wp-end', lng: 9.9841, lat: 53.5413, label: 'Elbphilharmonie' },
+    ];
+
+    const recents = recordRecentRoute(withEmptyVia, DEFAULT_PREFS);
+    expect(recents).toHaveLength(1);
+    expect(recents[0].waypoints).toHaveLength(2);
+    expect(recents[0].waypoints[0].id).toBe('wp-start');
+    expect(recents[0].waypoints[1].id).toBe('wp-end');
+
+    const favRes = toggleFavoriteRoute(withEmptyVia, DEFAULT_PREFS);
+    expect(favRes.favorited).toBe(true);
+    expect(favRes.favorites[0].waypoints).toHaveLength(2);
+    expect(favRes.favorites[0].waypoints[0].id).toBe('wp-start');
+    expect(favRes.favorites[0].waypoints[1].id).toBe('wp-end');
+
+    expect(routeFingerprint(withEmptyVia)).toBe(
+      routeFingerprint([withEmptyVia[0], withEmptyVia[2]]),
+    );
+  });
+
+  it('round-trips saved routing preferences and clamps invalid stored pref values', () => {
     const custom: RoutingPrefs = {
       cobblestoneAversion: 55,
       trafficLightAversion: 30,
@@ -172,7 +197,22 @@ describe('routeStorage', () => {
     };
 
     savePrefs(custom);
-    const loaded = loadSavedPrefs();
-    expect(loaded).toEqual(custom);
+    expect(loadSavedPrefs()).toEqual(custom);
+
+    memoryStorage.setItem(
+      'fahrradam:prefs:v1',
+      JSON.stringify({
+        cobblestoneAversion: 999,
+        trafficLightAversion: 'invalid',
+        avoidPavingStones: false,
+      }),
+    );
+    expect(loadSavedPrefs()).toEqual({
+      cobblestoneAversion: 100,
+      trafficLightAversion: DEFAULT_PREFS.trafficLightAversion,
+      avoidPavingStones: false,
+      preferQuietStreets: DEFAULT_PREFS.preferQuietStreets,
+      allowSteps: DEFAULT_PREFS.allowSteps,
+    });
   });
 });

@@ -1,5 +1,6 @@
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import type { NavigationMapPose } from '../navigation/types';
 import type {
   AnalyzedRoute,
   AnalyzedSegment,
@@ -9,15 +10,24 @@ import type {
   RouteHoverInfo,
   RouteId,
   SurfaceCategory,
+  TurnInstruction,
   Waypoint,
 } from '../types';
 import { escapeHtml, formatDistance } from '../utils/html';
+import { NavigationMapOverlay } from './navigationLayer';
 
 export type BasemapMode = 'clean' | 'cyclosm';
 export type { MapContextAction, RouteHoverInfo, RouteId };
 
+export interface SegmentProjection {
+  lngLat: LngLat;
+  distanceMeters: number;
+}
+
 const ARROW_IMAGE_ID = 'fahrr-direction-arrow';
 const HIT_BOX_PX = 8;
+const LONG_PRESS_MS = 520;
+const LONG_PRESS_MOVE_PX = 8;
 
 const SURFACE_COLORS: Record<SurfaceCategory, string> = {
   smooth: '#10b981',
@@ -68,57 +78,6 @@ function ensureMapFallbackStyles(): void {
   const style = document.createElement('style');
   style.id = 'fahrr-map-fallback-styles';
   style.textContent = `
-:where(.map-context-menu) {
-  position: absolute;
-  z-index: 30;
-  min-inline-size: 11.5rem;
-  padding: 0.3rem;
-  border-radius: 0.7rem;
-  border: 1px solid var(--border-color, #d7e2e6);
-  background: var(--bg-surface, #ffffff);
-  color: var(--text-primary, #102026);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
-  display: flex;
-  flex-direction: column;
-  gap: 0.12rem;
-  font-family: inherit;
-}
-:where(.map-context-menu[hidden]) {
-  display: none;
-}
-:where(.map-context-menu__coords) {
-  padding: 0.25rem 0.55rem 0.35rem;
-  font-size: 0.7rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--text-secondary, #4a6069);
-  border-block-end: 1px solid var(--border-color, #d7e2e6);
-  margin-block-end: 0.15rem;
-}
-:where(.map-context-menu__item) {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  inline-size: 100%;
-  min-block-size: 2.15rem;
-  padding: 0.38rem 0.55rem;
-  border: 0;
-  border-radius: 0.45rem;
-  background: transparent;
-  color: var(--text-primary, #102026);
-  font-family: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
-  text-align: start;
-  cursor: pointer;
-}
-:where(.map-context-menu__item:hover),
-:where(.map-context-menu__item:focus-visible) {
-  background: var(--brand-soft, #e6f6f4);
-  outline: none;
-}
-:where(.map-context-menu__item:focus-visible) {
-  box-shadow: inset 0 0 0 2px var(--brand, #0f766e);
-}
 :where(.map-context-menu__badge) {
   inline-size: 1.25rem;
   block-size: 1.25rem;
@@ -133,36 +92,29 @@ function ensureMapFallbackStyles(): void {
 :where(.map-context-menu__badge--start) { background: #059669; }
 :where(.map-context-menu__badge--via) { background: #2563eb; }
 :where(.map-context-menu__badge--end) { background: #dc2626; }
-:where(.signal-marker) {
-  min-inline-size: 24px;
-  min-block-size: 24px;
-  padding: 0;
+:where(.popup-via-btn) {
+  margin-block-start: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.24rem 0.55rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border-color, #d7e2e6);
+  background: var(--bg-subtle, #f3f6f7);
+  color: var(--brand, #0f766e);
   font-family: inherit;
-  line-height: 1;
+  font-size: 0.74rem;
+  font-weight: 650;
+  cursor: pointer;
 }
-:where(.signal-marker:focus-visible),
-:where(.fahrr-marker:focus-visible) {
-  outline: 2.5px solid var(--brand, #0f766e);
-  outline-offset: 2px;
-}
-:where(.fahrr-marker) {
-  padding: 0;
-  font-family: inherit;
-}
-:where(.maplibregl-popup-tip) {
-  border-left-color: var(--bg-surface, #ffffff);
-  border-right-color: var(--bg-surface, #ffffff);
-}
-:where(.maplibregl-popup-close-button) {
-  color: var(--text-secondary, #4a6069);
-  font-size: 1rem;
-  padding: 0.15rem 0.4rem;
-}
-:where(.maplibregl-popup-close-button:hover),
-:where(.maplibregl-popup-close-button:focus-visible) {
-  color: var(--text-primary, #102026);
+:where(.popup-via-btn:hover),
+:where(.popup-via-btn:focus-visible) {
   background: var(--brand-soft, #e6f6f4);
+  border-color: var(--brand, #0f766e);
   outline: none;
+}
+:where(.popup-via-btn:focus-visible) {
+  box-shadow: 0 0 0 2px var(--brand, #0f766e);
 }
 `;
   document.head.append(style);
@@ -226,15 +178,26 @@ function createDirectionArrowImage(): {
   return { width: size, height: size, data: imgData.data };
 }
 
-function projectDistanceAlongSegment(segment: AnalyzedSegment, lngLat: LngLat): number {
+/**
+ * Projects a map point onto an analyzed route segment polyline, returning both
+ * the snapped coordinate on the segment and the interpolated route distance.
+ */
+export function projectPointOnSegment(
+  segment: AnalyzedSegment,
+  lngLat: LngLat,
+): SegmentProjection {
   const coords = segment.coordinates;
-  if (coords.length < 2) return segment.startDistanceMeters;
+  if (coords.length === 0) {
+    return { lngLat, distanceMeters: segment.startDistanceMeters };
+  }
+  if (coords.length === 1) {
+    return {
+      lngLat: { lng: coords[0][0], lat: coords[0][1] },
+      distanceMeters: segment.startDistanceMeters,
+    };
+  }
 
-  const span = Math.max(0, segment.endDistanceMeters - segment.startDistanceMeters);
-  if (span <= 0) return segment.startDistanceMeters;
-
-  // Approximate planar projection scaled by cos(lat) for sub-km segment interpolation
-  const cosLat = Math.cos((lngLat.lat * Math.PI) / 180);
+  const cosLat = Math.max(0.01, Math.cos((lngLat.lat * Math.PI) / 180));
   let totalPlanar = 0;
   const cumLen: number[] = [0];
   for (let i = 1; i < coords.length; i++) {
@@ -243,18 +206,27 @@ function projectDistanceAlongSegment(segment: AnalyzedSegment, lngLat: LngLat): 
     totalPlanar += Math.hypot(dx, dy);
     cumLen.push(totalPlanar);
   }
-  if (totalPlanar <= 1e-12) return segment.startDistanceMeters;
+
+  if (totalPlanar <= 1e-12) {
+    return {
+      lngLat: { lng: coords[0][0], lat: coords[0][1] },
+      distanceMeters: segment.startDistanceMeters,
+    };
+  }
 
   let bestDistSq = Number.POSITIVE_INFINITY;
   let bestPlanarAlong = 0;
+  let bestLng = coords[0][0];
+  let bestLat = coords[0][1];
+
+  const px = lngLat.lng * cosLat;
+  const py = lngLat.lat;
 
   for (let i = 1; i < coords.length; i++) {
     const ax = coords[i - 1][0] * cosLat;
     const ay = coords[i - 1][1];
     const bx = coords[i][0] * cosLat;
     const by = coords[i][1];
-    const px = lngLat.lng * cosLat;
-    const py = lngLat.lat;
 
     const abx = bx - ax;
     const aby = by - ay;
@@ -270,11 +242,64 @@ function projectDistanceAlongSegment(segment: AnalyzedSegment, lngLat: LngLat): 
     if (dSq < bestDistSq) {
       bestDistSq = dSq;
       bestPlanarAlong = cumLen[i - 1] + t * (cumLen[i] - cumLen[i - 1]);
+      bestLng = coords[i - 1][0] + t * (coords[i][0] - coords[i - 1][0]);
+      bestLat = coords[i - 1][1] + t * (coords[i][1] - coords[i - 1][1]);
     }
   }
 
+  const span = Math.max(0, segment.endDistanceMeters - segment.startDistanceMeters);
   const frac = Math.max(0, Math.min(1, bestPlanarAlong / totalPlanar));
-  return segment.startDistanceMeters + frac * span;
+  return {
+    lngLat: { lng: bestLng, lat: bestLat },
+    distanceMeters: segment.startDistanceMeters + frac * span,
+  };
+}
+
+/**
+ * Projects a map point onto an analyzed route segment and returns the interpolated
+ * distance in meters from the start of the route.
+ */
+export function projectDistanceAlongSegment(
+  segment: AnalyzedSegment,
+  lngLat: LngLat,
+): number {
+  return projectPointOnSegment(segment, lngLat).distanceMeters;
+}
+
+function getSegmentMidpoint(segment: AnalyzedSegment): LngLat {
+  const coords = segment.coordinates;
+  if (coords.length === 0) return { lng: 0, lat: 0 };
+  if (coords.length === 1) return { lng: coords[0][0], lat: coords[0][1] };
+
+  const cosLat = Math.max(0.01, Math.cos((coords[0][1] * Math.PI) / 180));
+  const cumLen: number[] = [0];
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const dx = (coords[i][0] - coords[i - 1][0]) * cosLat;
+    const dy = coords[i][1] - coords[i - 1][1];
+    total += Math.hypot(dx, dy);
+    cumLen.push(total);
+  }
+
+  if (total <= 1e-12) {
+    const mid = coords[Math.floor(coords.length / 2)];
+    return { lng: mid[0], lat: mid[1] };
+  }
+
+  const target = total / 2;
+  for (let i = 1; i < coords.length; i++) {
+    if (cumLen[i] >= target) {
+      const segLen = cumLen[i] - cumLen[i - 1];
+      const t = segLen > 1e-12 ? (target - cumLen[i - 1]) / segLen : 0;
+      return {
+        lng: coords[i - 1][0] + t * (coords[i][0] - coords[i - 1][0]),
+        lat: coords[i - 1][1] + t * (coords[i][1] - coords[i - 1][1]),
+      };
+    }
+  }
+
+  const last = coords[coords.length - 1];
+  return { lng: last[0], lat: last[1] };
 }
 
 export interface MapCallbacks {
@@ -283,6 +308,18 @@ export interface MapCallbacks {
   onSelectRoute?: (routeId: RouteId) => void;
   onContextAction?: (action: MapContextAction, lngLat: LngLat) => void;
   onRouteHover?: (info: RouteHoverInfo | null) => void;
+  onUserMapInteraction?: () => void;
+}
+
+interface SegmentPopupDetails {
+  category: SurfaceCategory;
+  distanceMeters: number;
+  avgGradePercent: number;
+  surfaceTag: string;
+  cyclewaySurfaceTag: string;
+  smoothnessTag: string;
+  highwayTag: string;
+  ordinalLabel?: string;
 }
 
 export class MapController {
@@ -300,19 +337,30 @@ export class MapController {
   private pendingFitBounds = false;
   private highlightedCategory: SurfaceCategory | null = null;
   private lastHoverPoint: LngLat | null = null;
+  private focusedCue: TurnInstruction | null = null;
+  private categoryCycleIndex = new Map<SurfaceCategory, number>();
   private hoveredSegmentId: number | null = null;
   private isHoveringActiveRoute = false;
   private isHoveringComparisonRoute = false;
+  private topInsetPx: number | null = null;
   private bottomInsetPx: number | null = null;
   private callbacks: MapCallbacks;
   private colorSchemeMedia: MediaQueryList;
   private reducedMotionMedia: MediaQueryList;
   private styleVersion = 0;
   private destroyed = false;
+  private navOverlay: NavigationMapOverlay;
+  private navigationModeActive = false;
+  private lastNavigationPose: NavigationMapPose | null = null;
 
   // Hover throttling
   private hoverRafId: number | null = null;
   private pendingHoverEvent: maplibregl.MapMouseEvent | null = null;
+
+  // Mobile long-press context menu state
+  private longPressTimer: number | null = null;
+  private longPressStartX = 0;
+  private longPressStartY = 0;
 
   // Context menu
   private contextMenuEl: HTMLDivElement;
@@ -334,6 +382,61 @@ export class MapController {
     this.clearRouteHoverState();
   };
 
+  private readonly onTouchStart = (e: TouchEvent): void => {
+    if (this.destroyed) return;
+    if (e.touches.length !== 1) {
+      this.cancelLongPress();
+      return;
+    }
+    if (
+      e.target instanceof Element &&
+      e.target.closest('button, .maplibregl-ctrl, .maplibregl-popup, .map-context-menu')
+    ) {
+      this.cancelLongPress();
+      return;
+    }
+
+    const touch = e.touches[0];
+    this.longPressStartX = touch.clientX;
+    this.longPressStartY = touch.clientY;
+    this.cancelLongPress();
+
+    this.longPressTimer = window.setTimeout(() => {
+      this.longPressTimer = null;
+      if (this.destroyed) return;
+      const rect = this.container.getBoundingClientRect();
+      const x = this.longPressStartX - rect.left;
+      const y = this.longPressStartY - rect.top;
+      if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
+      const unproj = this.map.unproject([x, y]);
+      this.openContextMenu(new maplibregl.Point(x, y), {
+        lng: unproj.lng,
+        lat: unproj.lat,
+      });
+    }, LONG_PRESS_MS);
+  };
+
+  private readonly onTouchMove = (e: TouchEvent): void => {
+    if (this.longPressTimer === null) return;
+    if (e.touches.length !== 1) {
+      this.cancelLongPress();
+      return;
+    }
+    const touch = e.touches[0];
+    if (
+      Math.hypot(
+        touch.clientX - this.longPressStartX,
+        touch.clientY - this.longPressStartY,
+      ) > LONG_PRESS_MOVE_PX
+    ) {
+      this.cancelLongPress();
+    }
+  };
+
+  private readonly onTouchEnd = (): void => {
+    this.cancelLongPress();
+  };
+
   private readonly onDocumentPointerDown = (e: PointerEvent): void => {
     if (this.contextMenuEl.hidden) return;
     if (e.target instanceof Node && this.contextMenuEl.contains(e.target)) return;
@@ -344,6 +447,7 @@ export class MapController {
     if (this.contextMenuEl.hidden) return;
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       this.closeContextMenu(true);
       return;
     }
@@ -360,16 +464,30 @@ export class MapController {
     const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown') {
       e.preventDefault();
+      e.stopPropagation();
       items[(currentIdx + 1 + items.length) % items.length].focus();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
+      e.stopPropagation();
       items[(currentIdx - 1 + items.length) % items.length].focus();
     } else if (e.key === 'Home') {
       e.preventDefault();
+      e.stopPropagation();
       items[0].focus();
     } else if (e.key === 'End') {
       e.preventDefault();
+      e.stopPropagation();
       items[items.length - 1].focus();
+    } else if (
+      e.key.length === 1 &&
+      e.key !== ' ' &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey
+    ) {
+      // Prevent global single-key shortcuts (s, f, b, 1, 2, ?) from firing behind the open menu
+      e.preventDefault();
+      e.stopPropagation();
     }
   };
 
@@ -389,13 +507,15 @@ export class MapController {
       attributionControl: { compact: true },
     });
 
+    this.navOverlay = new NavigationMapOverlay(this.map);
+
     this.map.addControl(
       new maplibregl.NavigationControl({ showCompass: true }),
       'top-right',
     );
     this.map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
 
-    // Build accessible right-click context menu inside map container
+    // Build accessible right-click / long-press context menu inside map container
     const { menu, coordsEl } = this.createContextMenuElement();
     this.contextMenuEl = menu;
     this.contextCoordsEl = coordsEl;
@@ -422,7 +542,7 @@ export class MapController {
           layers: ['active-route-segments'],
         });
         if (activeHits.length > 0) {
-          this.showSegmentPopup(activeHits[0], e.lngLat);
+          this.showSegmentPopupFromFeature(activeHits[0], e.lngLat);
           return;
         }
       }
@@ -445,6 +565,8 @@ export class MapController {
         this.dismissActivePopup();
         return;
       }
+
+      if (this.navigationModeActive) return;
 
       this.callbacks.onMapClick({ lng: e.lngLat.lng, lat: e.lngLat.lat });
     });
@@ -471,12 +593,36 @@ export class MapController {
     });
 
     this.map.on('movestart', () => {
+      this.cancelLongPress();
       if (!this.contextMenuEl.hidden) {
         this.closeContextMenu(false);
       }
     });
 
+    const handleUserNavInteraction = (hasOriginalEvent: boolean): void => {
+      if (this.destroyed || !this.navigationModeActive) return;
+      if (!hasOriginalEvent) return;
+      if (this.navOverlay.isProgrammaticCameraMove()) return;
+      this.callbacks.onUserMapInteraction?.();
+    };
+
+    this.map.on('dragstart', () => {
+      handleUserNavInteraction(true);
+    });
+
+    this.map.on('pitchstart', (e) => {
+      handleUserNavInteraction(Boolean(e.originalEvent));
+    });
+
+    this.map.on('rotatestart', (e) => {
+      handleUserNavInteraction(Boolean(e.originalEvent));
+    });
+
     this.map.getCanvas().addEventListener('mouseleave', this.onCanvasMouseLeave);
+    this.container.addEventListener('touchstart', this.onTouchStart, { passive: true });
+    this.container.addEventListener('touchmove', this.onTouchMove, { passive: true });
+    this.container.addEventListener('touchend', this.onTouchEnd, { passive: true });
+    this.container.addEventListener('touchcancel', this.onTouchEnd, { passive: true });
     this.colorSchemeMedia.addEventListener('change', this.onColorSchemeChange);
   }
 
@@ -504,6 +650,14 @@ export class MapController {
     if (this.destroyed) return;
     this.showSignals = show;
     this.renderSignalMarkers();
+  }
+
+  public setTopInset(px: number): void {
+    if (!Number.isFinite(px) || px < 0) {
+      this.topInsetPx = null;
+      return;
+    }
+    this.topInsetPx = Math.round(px);
   }
 
   public setBottomInset(px: number): void {
@@ -565,11 +719,16 @@ export class MapController {
 
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        this.closeContextMenu(false);
       });
 
       const marker = new maplibregl.Marker({ element: el, draggable: true })
         .setLngLat([wp.lng, wp.lat])
         .addTo(this.map);
+
+      marker.on('dragstart', () => {
+        this.closeContextMenu(false);
+      });
 
       marker.on('dragend', () => {
         if (this.destroyed) return;
@@ -587,6 +746,8 @@ export class MapController {
     this.pendingFitBounds = false;
     this.highlightedCategory = null;
     this.lastHoverPoint = null;
+    this.focusedCue = null;
+    this.categoryCycleIndex.clear();
     this.dismissActivePopup();
     this.closeContextMenu(false);
     this.clearRouteHoverState();
@@ -603,6 +764,10 @@ export class MapController {
     (this.map.getSource('route-hover-point') as maplibregl.GeoJSONSource | undefined)?.setData(
       empty,
     );
+    (this.map.getSource('focused-cue') as maplibregl.GeoJSONSource | undefined)?.setData(
+      empty,
+    );
+    this.navOverlay.setActiveRoute(null);
     this.applyCategoryHighlight();
   }
 
@@ -612,6 +777,15 @@ export class MapController {
     fitBounds = true,
   ): void {
     if (this.destroyed) return;
+
+    // Clear stale transient state from previous route / comparison
+    this.cancelPendingHover();
+    this.dismissActivePopup();
+    this.clearRouteHoverState();
+    this.lastHoverPoint = null;
+    this.focusedCue = null;
+    this.categoryCycleIndex.clear();
+
     this.lastComparison = comparison;
     this.lastActiveRouteId = activeId;
     if (fitBounds) {
@@ -619,13 +793,216 @@ export class MapController {
     }
 
     if (!this.map.isStyleLoaded()) return;
-    this.ensureRouteLayers();
+    this.syncRouteDataToStyle();
+  }
 
-    // Clear stale feature-state before replacing active route features
+  public fitToCurrentRoutes(bottomInsetPx?: number): void {
+    if (this.destroyed || !this.lastComparison) return;
+    if (bottomInsetPx !== undefined) {
+      this.setBottomInset(bottomInsetPx);
+    }
+    this.fitToRoutes(this.lastComparison.smooth, this.lastComparison.standard);
+  }
+
+  public setHighlightedCategory(category: SurfaceCategory | null): void {
+    if (this.destroyed || this.highlightedCategory === category) return;
+    this.highlightedCategory = category;
+    this.applyCategoryHighlight();
+  }
+
+  public setHoverPoint(lngLat: LngLat | null): void {
+    if (this.destroyed) return;
+    this.lastHoverPoint = lngLat;
+    this.updateHoverPointSource();
+  }
+
+  public setFocusedCue(cue: TurnInstruction | null): void {
+    if (this.destroyed) return;
+    this.focusedCue = cue;
+    this.updateFocusedCueSource();
+  }
+
+  /**
+   * Cycles sequentially along the active route through segments matching `category`,
+   * flying smoothly to each segment's midpoint and opening its OSM tag popup.
+   */
+  public focusNextSegmentOfCategory(
+    category: SurfaceCategory,
+  ): { index: number; total: number } | null {
+    if (this.destroyed) return null;
+    const activeRoute = this.getActiveRoute();
+    if (!activeRoute) return null;
+
+    const matching = activeRoute.segments
+      .filter((seg) => seg.category === category && seg.coordinates.length >= 2)
+      .sort((a, b) => a.startDistanceMeters - b.startDistanceMeters);
+
+    if (matching.length === 0) return null;
+
+    const currentIdx = (this.categoryCycleIndex.get(category) ?? 0) % matching.length;
+    this.categoryCycleIndex.set(category, (currentIdx + 1) % matching.length);
+
+    const seg = matching[currentIdx];
+    const midpoint = getSegmentMidpoint(seg);
+    this.flyTo(midpoint, Math.max(this.map.getZoom(), 16));
+
+    const ordinal = currentIdx + 1;
+    this.openSegmentPopup(
+      {
+        category: seg.category,
+        distanceMeters: Math.round(seg.distanceMeters),
+        avgGradePercent: seg.avgGradePercent,
+        surfaceTag: seg.surfaceTag ?? '',
+        cyclewaySurfaceTag: seg.cyclewaySurfaceTag ?? '',
+        smoothnessTag: seg.smoothnessTag ?? '',
+        highwayTag: seg.highwayTag ?? '',
+        ordinalLabel: `${ordinal}/${matching.length}`,
+      },
+      midpoint,
+    );
+
+    return { index: ordinal, total: matching.length };
+  }
+
+  public setNavigationMode(active: boolean): void {
+    if (this.destroyed) return;
+    this.navigationModeActive = active;
+    if (active) {
+      this.closeContextMenu(false);
+      this.dismissActivePopup();
+    } else {
+      this.lastNavigationPose = null;
+    }
+    this.navOverlay.setActive(
+      active,
+      this.getActiveRoute(),
+      this.isDarkBasemap,
+      this.prefersReducedMotion(),
+    );
+  }
+
+  public updateNavigationPose(pose: NavigationMapPose): void {
+    if (this.destroyed) return;
+    this.lastNavigationPose = pose;
+    this.navOverlay.setActiveRoute(this.getActiveRoute());
+    this.navOverlay.updatePose(pose, this.prefersReducedMotion());
+  }
+
+  public clearNavigationState(): void {
+    if (this.destroyed) return;
+    this.navigationModeActive = false;
+    this.lastNavigationPose = null;
+    this.navOverlay.clear();
+  }
+
+  public destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.styleVersion++;
+
+    this.cancelPendingHover();
+    this.cancelLongPress();
+    this.closeContextMenu(false);
+    this.dismissActivePopup();
+    this.navOverlay.destroy();
+
+    for (const marker of this.waypointMarkers) marker.remove();
+    this.waypointMarkers = [];
+    this.clearSignalMarkers();
+    this.clearGpsLocation();
+
+    this.colorSchemeMedia.removeEventListener('change', this.onColorSchemeChange);
+    this.map.getCanvas().removeEventListener('mouseleave', this.onCanvasMouseLeave);
+    this.container.removeEventListener('touchstart', this.onTouchStart);
+    this.container.removeEventListener('touchmove', this.onTouchMove);
+    this.container.removeEventListener('touchend', this.onTouchEnd);
+    this.container.removeEventListener('touchcancel', this.onTouchEnd);
+    document.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
+    document.removeEventListener('keydown', this.onDocumentKeyDown, true);
+
+    this.contextMenuEl.remove();
+    this.map.remove();
+  }
+
+  /** CyclOSM is always a bright raster basemap regardless of OS dark mode */
+  private get isDarkBasemap(): boolean {
+    return this.isDark && this.basemapMode === 'clean';
+  }
+
+  private prefersReducedMotion(): boolean {
+    return this.reducedMotionMedia.matches;
+  }
+
+  private hitBBox(point: maplibregl.Point): [maplibregl.PointLike, maplibregl.PointLike] {
+    return [
+      [point.x - HIT_BOX_PX, point.y - HIT_BOX_PX],
+      [point.x + HIT_BOX_PX, point.y + HIT_BOX_PX],
+    ];
+  }
+
+  private dismissActivePopup(): void {
+    if (this.activePopup) {
+      this.activePopup.remove();
+      this.activePopup = null;
+    }
+  }
+
+  private cancelPendingHover(): void {
+    if (this.hoverRafId !== null) {
+      window.cancelAnimationFrame(this.hoverRafId);
+      this.hoverRafId = null;
+    }
+    this.pendingHoverEvent = null;
+  }
+
+  private cancelLongPress(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  private applyStyle(): void {
+    const version = ++this.styleVersion;
+    this.cancelPendingHover();
+    this.clearRouteHoverState();
+
+    this.map.setStyle(createBasemapStyle(this.basemapMode, this.isDark));
+    this.map.once('style.load', () => {
+      if (this.destroyed || version !== this.styleVersion) return;
+      this.onStyleReady();
+    });
+  }
+
+  private onStyleReady(): void {
+    this.ensureRouteLayers();
+    if (this.lastComparison) {
+      this.syncRouteDataToStyle();
+    } else {
+      this.updateHoverPointSource();
+      this.updateFocusedCueSource();
+    }
+    if (this.navigationModeActive) {
+      this.navOverlay.setActiveRoute(this.getActiveRoute());
+      if (this.lastNavigationPose) {
+        this.navOverlay.syncPoseVisuals(this.lastNavigationPose);
+      }
+    }
+  }
+
+  private syncRouteDataToStyle(): void {
+    if (!this.lastComparison || !this.map.isStyleLoaded()) return;
+    this.ensureRouteLayers();
     this.clearHoveredSegmentFeatureState();
 
-    const activeRoute = activeId === 'smooth' ? comparison.smooth : comparison.standard;
-    const otherRoute = activeId === 'smooth' ? comparison.standard : comparison.smooth;
+    const activeRoute =
+      this.lastActiveRouteId === 'smooth'
+        ? this.lastComparison.smooth
+        : this.lastComparison.standard;
+    const otherRoute =
+      this.lastActiveRouteId === 'smooth'
+        ? this.lastComparison.standard
+        : this.lastComparison.smooth;
 
     const comparisonGeoJson: GeoJSON.FeatureCollection = {
       type: 'FeatureCollection',
@@ -680,102 +1057,15 @@ export class MapController {
 
     this.applyCategoryHighlight();
     this.updateHoverPointSource();
+    this.updateFocusedCueSource();
     this.renderSignalMarkers();
+    if (this.navigationModeActive) {
+      this.navOverlay.setActiveRoute(activeRoute);
+    }
 
     if (this.pendingFitBounds) {
       this.pendingFitBounds = false;
       this.fitToCurrentRoutes();
-    }
-  }
-
-  public fitToCurrentRoutes(bottomInsetPx?: number): void {
-    if (this.destroyed || !this.lastComparison) return;
-    if (bottomInsetPx !== undefined) {
-      this.setBottomInset(bottomInsetPx);
-    }
-    this.fitToRoutes(this.lastComparison.smooth, this.lastComparison.standard);
-  }
-
-  public setHighlightedCategory(category: SurfaceCategory | null): void {
-    if (this.destroyed || this.highlightedCategory === category) return;
-    this.highlightedCategory = category;
-    this.applyCategoryHighlight();
-  }
-
-  public setHoverPoint(lngLat: LngLat | null): void {
-    if (this.destroyed) return;
-    this.lastHoverPoint = lngLat;
-    this.updateHoverPointSource();
-  }
-
-  public destroy(): void {
-    if (this.destroyed) return;
-    this.destroyed = true;
-    this.styleVersion++;
-
-    this.cancelPendingHover();
-    this.closeContextMenu(false);
-    this.dismissActivePopup();
-
-    for (const marker of this.waypointMarkers) marker.remove();
-    this.waypointMarkers = [];
-    this.clearSignalMarkers();
-    this.clearGpsLocation();
-
-    this.colorSchemeMedia.removeEventListener('change', this.onColorSchemeChange);
-    this.map.getCanvas().removeEventListener('mouseleave', this.onCanvasMouseLeave);
-    document.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
-    document.removeEventListener('keydown', this.onDocumentKeyDown, true);
-
-    this.contextMenuEl.remove();
-    this.map.remove();
-  }
-
-  private prefersReducedMotion(): boolean {
-    return this.reducedMotionMedia.matches;
-  }
-
-  private hitBBox(point: maplibregl.Point): [maplibregl.PointLike, maplibregl.PointLike] {
-    return [
-      [point.x - HIT_BOX_PX, point.y - HIT_BOX_PX],
-      [point.x + HIT_BOX_PX, point.y + HIT_BOX_PX],
-    ];
-  }
-
-  private dismissActivePopup(): void {
-    if (this.activePopup) {
-      this.activePopup.remove();
-      this.activePopup = null;
-    }
-  }
-
-  private cancelPendingHover(): void {
-    if (this.hoverRafId !== null) {
-      window.cancelAnimationFrame(this.hoverRafId);
-      this.hoverRafId = null;
-    }
-    this.pendingHoverEvent = null;
-  }
-
-  private applyStyle(): void {
-    const version = ++this.styleVersion;
-    this.hoveredSegmentId = null;
-    this.isHoveringComparisonRoute = false;
-
-    this.map.setStyle(createBasemapStyle(this.basemapMode, this.isDark));
-    this.map.once('style.load', () => {
-      if (this.destroyed || version !== this.styleVersion) return;
-      this.onStyleReady();
-    });
-  }
-
-  private onStyleReady(): void {
-    this.ensureRouteLayers();
-    if (this.lastComparison) {
-      const shouldFit = this.pendingFitBounds;
-      this.renderComparison(this.lastComparison, this.lastActiveRouteId, shouldFit);
-    } else {
-      this.updateHoverPointSource();
     }
   }
 
@@ -787,6 +1077,10 @@ export class MapController {
   }
 
   private ensureRouteLayers(): void {
+    const darkMap = this.isDarkBasemap;
+    const brandColor = darkMap ? '#2dd4bf' : '#0f766e';
+    const contrastStroke = darkMap ? '#020617' : '#ffffff';
+
     this.ensureDirectionArrowImage();
 
     if (!this.map.getSource('comparison-route')) {
@@ -801,7 +1095,7 @@ export class MapController {
         source: 'comparison-route',
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
-          'line-color': this.isDark ? '#94a3b8' : '#475569',
+          'line-color': darkMap ? '#94a3b8' : '#475569',
           'line-width': 4,
           'line-opacity': 0.58,
           'line-dasharray': [2.2, 2],
@@ -821,7 +1115,7 @@ export class MapController {
         source: 'active-route',
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
-          'line-color': this.isDark ? '#020617' : '#ffffff',
+          'line-color': contrastStroke,
           'line-width': 9,
           'line-opacity': 0.88,
         },
@@ -854,8 +1148,8 @@ export class MapController {
             'icon-ignore-placement': true,
           },
           paint: {
-            'icon-color': this.isDark ? '#020617' : '#ffffff',
-            'icon-halo-color': this.isDark
+            'icon-color': contrastStroke,
+            'icon-halo-color': darkMap
               ? 'rgba(255, 255, 255, 0.35)'
               : 'rgba(15, 23, 42, 0.35)',
             'icon-halo-width': 0.8,
@@ -863,6 +1157,48 @@ export class MapController {
           },
         });
       }
+    }
+
+    if (!this.map.getSource('focused-cue')) {
+      this.map.addSource('focused-cue', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      });
+
+      this.map.addLayer({
+        id: 'focused-cue-halo',
+        type: 'circle',
+        source: 'focused-cue',
+        paint: {
+          'circle-radius': 16,
+          'circle-color': brandColor,
+          'circle-opacity': 0.24,
+        },
+      });
+
+      this.map.addLayer({
+        id: 'focused-cue-ring',
+        type: 'circle',
+        source: 'focused-cue',
+        paint: {
+          'circle-radius': 10,
+          'circle-color': 'rgba(0, 0, 0, 0)',
+          'circle-stroke-color': brandColor,
+          'circle-stroke-width': 2.5,
+        },
+      });
+
+      this.map.addLayer({
+        id: 'focused-cue-dot',
+        type: 'circle',
+        source: 'focused-cue',
+        paint: {
+          'circle-radius': 4.5,
+          'circle-color': contrastStroke,
+          'circle-stroke-color': brandColor,
+          'circle-stroke-width': 2,
+        },
+      });
     }
 
     if (!this.map.getSource('route-hover-point')) {
@@ -877,7 +1213,7 @@ export class MapController {
         source: 'route-hover-point',
         paint: {
           'circle-radius': 11,
-          'circle-color': this.isDark ? '#2dd4bf' : '#0f766e',
+          'circle-color': brandColor,
           'circle-opacity': 0.25,
         },
       });
@@ -888,13 +1224,14 @@ export class MapController {
         source: 'route-hover-point',
         paint: {
           'circle-radius': 5.5,
-          'circle-color': this.isDark ? '#2dd4bf' : '#0f766e',
-          'circle-stroke-color': this.isDark ? '#020617' : '#ffffff',
+          'circle-color': brandColor,
+          'circle-stroke-color': contrastStroke,
           'circle-stroke-width': 2.5,
         },
       });
     }
 
+    this.navOverlay.ensureLayers(this.isDarkBasemap);
     this.applyCategoryHighlight();
   }
 
@@ -994,6 +1331,37 @@ export class MapController {
     });
   }
 
+  private updateFocusedCueSource(): void {
+    if (!this.map.isStyleLoaded()) return;
+    const source = this.map.getSource('focused-cue') as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    if (!source) return;
+
+    if (
+      !this.focusedCue ||
+      !Number.isFinite(this.focusedCue.lng) ||
+      !Number.isFinite(this.focusedCue.lat)
+    ) {
+      source.setData({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+
+    source.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { text: this.focusedCue.text },
+          geometry: {
+            type: 'Point',
+            coordinates: [this.focusedCue.lng, this.focusedCue.lat],
+          },
+        },
+      ],
+    });
+  }
+
   private processPointerMove(e: maplibregl.MapMouseEvent): void {
     if (!this.map.isStyleLoaded()) return;
 
@@ -1021,17 +1389,21 @@ export class MapController {
         const activeRoute = this.getActiveRoute();
         const segment =
           activeRoute && Number.isFinite(segIdx) ? activeRoute.segments[segIdx] : undefined;
-        const lngLat: LngLat = { lng: e.lngLat.lng, lat: e.lngLat.lat };
-        const distanceMeters = segment
-          ? projectDistanceAlongSegment(segment, lngLat)
-          : Number(props['startDistanceMeters'] ?? 0);
+        const rawLngLat: LngLat = { lng: e.lngLat.lng, lat: e.lngLat.lat };
+        const projection = segment
+          ? projectPointOnSegment(segment, rawLngLat)
+          : {
+              lngLat: rawLngLat,
+              distanceMeters: Number(props['startDistanceMeters'] ?? 0),
+            };
 
         this.isHoveringActiveRoute = true;
+        this.setHoverPoint(projection.lngLat);
         this.callbacks.onRouteHover?.({
-          lngLat,
+          lngLat: projection.lngLat,
           segmentIndex: Number.isFinite(segIdx) ? segIdx : 0,
           category,
-          distanceMeters,
+          distanceMeters: projection.distanceMeters,
         });
         return;
       }
@@ -1045,6 +1417,7 @@ export class MapController {
         this.clearHoveredSegmentFeatureState();
         if (this.isHoveringActiveRoute) {
           this.isHoveringActiveRoute = false;
+          this.setHoverPoint(null);
           this.callbacks.onRouteHover?.(null);
         }
         this.setComparisonHover(true);
@@ -1089,6 +1462,7 @@ export class MapController {
     this.map.getCanvas().style.cursor = '';
     if (this.isHoveringActiveRoute) {
       this.isHoveringActiveRoute = false;
+      this.setHoverPoint(null);
       this.callbacks.onRouteHover?.(null);
     }
   }
@@ -1100,38 +1474,70 @@ export class MapController {
       : this.lastComparison.standard;
   }
 
-  private showSegmentPopup(
+  private showSegmentPopupFromFeature(
     feature: maplibregl.MapGeoJSONFeature,
     lngLat: maplibregl.LngLat,
   ): void {
     const p = feature.properties ?? {};
     const rawCat = p['category'] as SurfaceCategory | undefined;
-    const label =
-      (rawCat && SURFACE_LABELS[rawCat]) || SURFACE_LABELS.unknown;
-    const dist = Number(p['distanceMeters'] || 0);
-    const grade = Number(p['avgGradePercent']);
-    const gradeText =
-      Number.isFinite(grade) && Math.abs(grade) >= 0.3
-        ? ` · ${grade > 0 ? '+' : ''}${grade.toFixed(1)}% grade`
-        : '';
+    this.openSegmentPopup(
+      {
+        category: rawCat && rawCat in SURFACE_LABELS ? rawCat : 'unknown',
+        distanceMeters: Number(p['distanceMeters'] || 0),
+        avgGradePercent: Number(p['avgGradePercent'] ?? 0),
+        surfaceTag: String(p['surfaceTag'] ?? ''),
+        cyclewaySurfaceTag: String(p['cyclewaySurfaceTag'] ?? ''),
+        smoothnessTag: String(p['smoothnessTag'] ?? ''),
+        highwayTag: String(p['highwayTag'] ?? ''),
+      },
+      { lng: lngLat.lng, lat: lngLat.lat },
+    );
+  }
 
-    const details: string[] = [];
-    if (p['cyclewaySurfaceTag']) details.push(`cycleway:surface=${p['cyclewaySurfaceTag']}`);
-    if (p['surfaceTag']) details.push(`surface=${p['surfaceTag']}`);
-    if (p['smoothnessTag']) details.push(`smoothness=${p['smoothnessTag']}`);
-    if (p['highwayTag']) details.push(`highway=${p['highwayTag']}`);
+  private openSegmentPopup(details: SegmentPopupDetails, lngLat: LngLat): void {
+    const label = SURFACE_LABELS[details.category] ?? SURFACE_LABELS.unknown;
+    const gradeText =
+      Number.isFinite(details.avgGradePercent) && Math.abs(details.avgGradePercent) >= 0.3
+        ? ` · ${details.avgGradePercent > 0 ? '+' : ''}${details.avgGradePercent.toFixed(1)}% grade`
+        : '';
+    const ordinalText = details.ordinalLabel ? ` (${details.ordinalLabel})` : '';
+
+    const tags: string[] = [];
+    if (details.cyclewaySurfaceTag) {
+      tags.push(`cycleway:surface=${details.cyclewaySurfaceTag}`);
+    }
+    if (details.surfaceTag) tags.push(`surface=${details.surfaceTag}`);
+    if (details.smoothnessTag) tags.push(`smoothness=${details.smoothnessTag}`);
+    if (details.highwayTag) tags.push(`highway=${details.highwayTag}`);
+
+    const content = document.createElement('div');
+    const titleEl = document.createElement('div');
+    titleEl.className = 'popup-title';
+    titleEl.textContent = `${label} · ${formatDistance(details.distanceMeters)}${gradeText}${ordinalText}`;
+
+    const tagsEl = document.createElement('div');
+    tagsEl.className = 'popup-tags';
+    tagsEl.textContent = tags.join(' · ') || 'No OSM surface tag on this way';
+
+    content.append(titleEl, tagsEl);
+
+    if (this.callbacks.onContextAction) {
+      const viaBtn = document.createElement('button');
+      viaBtn.type = 'button';
+      viaBtn.className = 'popup-via-btn';
+      viaBtn.textContent = '+ Add Via Here';
+      viaBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.dismissActivePopup();
+        this.callbacks.onContextAction?.('add-via', lngLat);
+      });
+      content.append(viaBtn);
+    }
 
     this.dismissActivePopup();
     this.activePopup = new maplibregl.Popup({ closeButton: true, maxWidth: '280px' })
-      .setLngLat(lngLat)
-      .setHTML(
-        `<div class="popup-title">${escapeHtml(label)} · ${escapeHtml(
-          formatDistance(dist),
-        )}${escapeHtml(gradeText)}</div>` +
-          `<div class="popup-tags">${escapeHtml(
-            details.join(' · ') || 'No OSM surface tag on this way',
-          )}</div>`,
-      )
+      .setLngLat([lngLat.lng, lngLat.lat])
+      .setDOMContent(content)
       .addTo(this.map);
 
     this.activePopup.on('close', () => {
@@ -1286,19 +1692,26 @@ export class MapController {
     if (bounds.isEmpty()) return;
 
     const isMobile = window.innerWidth < 860;
-    const rawMobileBottom =
-      this.bottomInsetPx !== null
-        ? this.bottomInsetPx
-        : Math.round(window.innerHeight * 0.28);
-    const clampedMobileBottom = Math.max(
-      48,
-      Math.min(rawMobileBottom, Math.max(48, window.innerHeight - 160)),
-    );
+    let padding: maplibregl.PaddingOptions;
+
+    if (isMobile) {
+      const maxVerticalBudget = Math.max(96, window.innerHeight - 120);
+      const rawTop = this.topInsetPx !== null ? Math.max(48, this.topInsetPx) : 96;
+      const rawBottom =
+        this.bottomInsetPx !== null
+          ? this.bottomInsetPx
+          : Math.round(window.innerHeight * 0.28);
+      const topPad = Math.min(rawTop, Math.round(maxVerticalBudget * 0.42));
+      const bottomPad = Math.max(48, Math.min(rawBottom, maxVerticalBudget - topPad));
+      padding = { top: topPad, right: 28, bottom: bottomPad, left: 28 };
+    } else {
+      const topPad =
+        this.topInsetPx !== null ? Math.max(56, Math.min(this.topInsetPx, 160)) : 64;
+      padding = { top: topPad, right: 56, bottom: 64, left: 56 };
+    }
 
     this.map.fitBounds(bounds, {
-      padding: isMobile
-        ? { top: 64, right: 28, bottom: clampedMobileBottom, left: 28 }
-        : { top: 64, right: 56, bottom: 64, left: 56 },
+      padding,
       maxZoom: 15.5,
       duration: this.prefersReducedMotion() ? 0 : 650,
     });

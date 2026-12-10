@@ -66,7 +66,7 @@ describe('brouterClient', () => {
     ).rejects.toThrow();
   });
 
-  it('passes timode=3 and caches fastbike baseline across prefs-only changes', async () => {
+  it('passes timode=3, includes profile:processUnusedTags=1 on fastbike, and caches fastbike baseline across prefs-only changes', async () => {
     let profileSeq = 0;
     const requestedUrls: string[] = [];
 
@@ -98,11 +98,36 @@ describe('brouterClient', () => {
     const routeGets = requestedUrls.filter((u) => u.includes('format=geojson'));
     expect(routeGets.length).toBeGreaterThanOrEqual(3);
     for (const url of routeGets) {
-      expect(url).toContain('timode=3');
+      expect(new URL(url).searchParams.get('timode')).toBe('3');
     }
 
     const fastbikeGets = requestedUrls.filter((u) => u.includes('profile=fastbike'));
     expect(fastbikeGets).toHaveLength(1);
+    expect(new URL(fastbikeGets[0]).searchParams.get('profile:processUnusedTags')).toBe('1');
+  });
+
+  it('deduplicates concurrent profile uploads for identical preferences', async () => {
+    let profilePostCount = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST' && url.includes('/profile')) {
+        profilePostCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return jsonResponse({ profileid: 'custom_dedup' });
+      }
+      return jsonResponse(makeSampleGeoJson('3100'));
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [a, b] = await Promise.all([
+      calculateRouteComparison(WAYPOINTS, DEFAULT_PREFS),
+      calculateRouteComparison(WAYPOINTS, { ...DEFAULT_PREFS }),
+    ]);
+
+    expect(profilePostCount).toBe(1);
+    expect(a.smooth.profileUsed).toBe('custom_dedup');
+    expect(b.smooth.profileUsed).toBe('custom_dedup');
   });
 
   it('retries once on evicted profile error and updates smooth.profileUsed to freshId', async () => {
@@ -135,22 +160,39 @@ describe('brouterClient', () => {
     expect(result.standard.profileUsed).toBe('fastbike');
   });
 
-  it('throws a clear error on non-JSON responses', async () => {
-    const fetchMock = vi.fn(async () => {
-      return new Response('<html><body>502 Bad Gateway</body></html>', {
-        status: 200,
-        headers: { 'Content-Type': 'text/html' },
-      });
-    });
-
-    vi.stubGlobal('fetch', fetchMock);
+  it('throws a clear error on non-JSON responses and rejects non-FeatureCollection payloads', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response('<html><body>502 Bad Gateway</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        });
+      }),
+    );
 
     await expect(
       calculateRouteComparison(WAYPOINTS, DEFAULT_PREFS),
     ).rejects.toThrow(/BRouter|JSON|unexpected|invalid/i);
+
+    clearBRouterCaches();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.includes('/profile')) {
+          return jsonResponse({ profileid: 'custom_1' });
+        }
+        return jsonResponse({ type: 'Point', coordinates: [9.99, 53.55] });
+      }),
+    );
+
+    await expect(
+      calculateRouteComparison(WAYPOINTS, DEFAULT_PREFS),
+    ).rejects.toThrow(/unexpected|payload|FeatureCollection/i);
   });
 
-  it('does not retry when aborted with AbortError', async () => {
+  it('does not retry when aborted with Error or DOMException AbortError', async () => {
     let uploadCount = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -161,9 +203,7 @@ describe('brouterClient', () => {
       if (url.includes('profile=fastbike')) {
         return jsonResponse(makeSampleGeoJson('3000'));
       }
-      const abortErr = new Error('The operation was aborted.');
-      abortErr.name = 'AbortError';
-      throw abortErr;
+      throw new DOMException('The operation was aborted.', 'AbortError');
     });
 
     vi.stubGlobal('fetch', fetchMock);

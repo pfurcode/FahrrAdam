@@ -1,4 +1,4 @@
-import { searchPlaces } from '../routing/geocoder';
+import { parseCoordinateQuery, searchPlaces } from '../routing/geocoder';
 import type { GeocoderResult, LngLat, Waypoint } from '../types';
 import { escapeHtml } from '../utils/html';
 
@@ -26,6 +26,22 @@ interface RowState {
 
 const MAX_WAYPOINTS = 6;
 
+function normalizeParsedCoordinate(
+  parsed: LngLat | GeocoderResult | null,
+): GeocoderResult | null {
+  if (!parsed) return null;
+  if ('label' in parsed && typeof parsed.label === 'string') {
+    return { ...parsed, isCoordinate: true };
+  }
+  return {
+    label: `${parsed.lat.toFixed(5)}, ${parsed.lng.toFixed(5)}`,
+    sublabel: 'Direct coordinates',
+    lng: parsed.lng,
+    lat: parsed.lat,
+    isCoordinate: true,
+  };
+}
+
 export class WaypointsPanel {
   private container: HTMLElement;
   private callbacks: WaypointsPanelCallbacks;
@@ -37,7 +53,7 @@ export class WaypointsPanel {
     this.callbacks = callbacks;
   }
 
-  public render(waypoints: Waypoint[]): void {
+  public render(waypoints: Waypoint[], forceSync = false): void {
     this.waypoints = waypoints;
     const activeIds = new Set(waypoints.map((w) => w.id));
 
@@ -75,8 +91,16 @@ export class WaypointsPanel {
       rowState.input.setAttribute('aria-label', placeholder);
       rowState.listbox.setAttribute('aria-label', `${placeholder} suggestions`);
 
-      // Focus-preserving: never overwrite active user input while typing
-      if (document.activeElement !== rowState.input && rowState.input.value !== wp.label) {
+      if (forceSync) {
+        this.cancelSearch(rowState);
+        this.closeListbox(rowState, true);
+      }
+
+      // Focus-preserving: never overwrite active user typing unless explicitly forced
+      if (
+        (forceSync || document.activeElement !== rowState.input) &&
+        rowState.input.value !== wp.label
+      ) {
         rowState.input.value = wp.label;
       }
 
@@ -180,18 +204,33 @@ export class WaypointsPanel {
       const wp = this.waypoints[idx];
       wp.label = input.value;
 
-      // Clear stale coordinates whenever user edits or clears the text
-      if (Number.isFinite(wp.lng) || Number.isFinite(wp.lat)) {
-        wp.lng = Number.NaN;
-        wp.lat = Number.NaN;
-        this.callbacks.onChange(this.waypoints, true);
-      }
-
       this.cancelSearch(rowState);
 
       const query = input.value.trim();
+
+      // Only clear existing coordinates & wipe/recalc route when the field is actually emptied;
+      // typing a replacement search preserves the current route until a suggestion/coordinate is chosen.
+      if (query === '') {
+        this.closeListbox(rowState, true);
+        if (Number.isFinite(wp.lng) || Number.isFinite(wp.lat)) {
+          wp.lng = Number.NaN;
+          wp.lat = Number.NaN;
+          this.callbacks.onChange(this.waypoints, true);
+        }
+        return;
+      }
+
       if (query.length < 2) {
         this.closeListbox(rowState, true);
+        return;
+      }
+
+      // Direct coordinate paste resolves synchronously without waiting for debounce
+      const directCoord = normalizeParsedCoordinate(parseCoordinateQuery(query));
+      if (directCoord) {
+        rowState.results = [directCoord];
+        this.renderListbox(rowState);
+        this.setActiveOption(rowState, 0);
         return;
       }
 
@@ -228,11 +267,20 @@ export class WaypointsPanel {
       }
 
       if (e.key === 'Enter') {
-        if (!isOpen) return;
-        e.preventDefault();
-        const chosen = rowState.results[rowState.activeIndex >= 0 ? rowState.activeIndex : 0];
-        if (chosen) {
-          this.selectResult(rowState, chosen);
+        if (isOpen) {
+          e.preventDefault();
+          const chosen = rowState.results[rowState.activeIndex >= 0 ? rowState.activeIndex : 0];
+          if (chosen) {
+            this.selectResult(rowState, chosen);
+          }
+          return;
+        }
+
+        // Allow immediate Enter resolution for pasted coordinates even before debounce fires
+        const directCoord = normalizeParsedCoordinate(parseCoordinateQuery(input.value));
+        if (directCoord) {
+          e.preventDefault();
+          this.selectResult(rowState, directCoord);
         }
         return;
       }

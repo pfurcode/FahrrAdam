@@ -22,6 +22,7 @@ export interface BRouterGeoJson {
       'total-time'?: string;
       messages?: string[][];
       voicehints?: Array<Array<number | string>>;
+      times?: number[];
       [key: string]: unknown;
     };
     geometry: {
@@ -29,6 +30,11 @@ export interface BRouterGeoJson {
       coordinates: [number, number, number?][];
     };
   }>;
+}
+
+interface WayContextMeta {
+  highway: string | null;
+  bicycleRoad: boolean;
 }
 
 const COBBLESTONE_SURFACES = new Set([
@@ -51,7 +57,6 @@ const SMOOTH_SURFACES = new Set([
   'asphalt',
   'concrete',
   'concrete:plates',
-  'concrete:lanes',
   'paved',
 ]);
 
@@ -81,9 +86,15 @@ const BAD_SMOOTHNESS = new Set([
   'poor',
 ]);
 
-function safeFinite(val: unknown, fallback = 0): number {
-  const n = typeof val === 'number' ? val : Number(val);
-  return Number.isFinite(n) ? n : fallback;
+const MAX_ELEVATION_PROFILE_POINTS = 160;
+
+function toFiniteNumber(value: unknown, fallback: number): number {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function round1(value: number): number {
+  return Number.isFinite(value) ? Number(value.toFixed(1)) : 0;
 }
 
 export function parseTags(tagString: string): Record<string, string> {
@@ -138,6 +149,15 @@ export function classifySegmentSurface(tags: Record<string, string>): SurfaceCat
   return 'unknown';
 }
 
+function hasRoughSmoothness(tags: Record<string, string>): boolean {
+  const cyclewaySurface = tags['cycleway:surface'];
+  if (cyclewaySurface && SMOOTH_SURFACES.has(cyclewaySurface)) {
+    return false;
+  }
+  const smoothness = tags['smoothness'];
+  return Boolean(smoothness && BAD_SMOOTHNESS.has(smoothness));
+}
+
 export function isTrafficSignalNode(nodeTags: Record<string, string>): boolean {
   if (nodeTags['highway'] === 'traffic_signals') return true;
   if (
@@ -157,21 +177,27 @@ export function haversineMeters(
   lng2: number,
   lat2: number,
 ): number {
+  if (
+    !Number.isFinite(lng1) ||
+    !Number.isFinite(lat1) ||
+    !Number.isFinite(lng2) ||
+    !Number.isFinite(lat2)
+  ) {
+    return 0;
+  }
   const R = 6371000;
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
   const dLng = toRad(lng2 - lng1);
-  const sinLat = Math.sin(dLat / 2);
-  const sinLng = Math.sin(dLng / 2);
-  const a = Math.min(
-    1,
-    Math.max(0, sinLat * sinLat + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * sinLng * sinLng),
-  );
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  const clampedA = Math.min(1, Math.max(0, a));
+  return 2 * R * Math.atan2(Math.sqrt(clampedA), Math.sqrt(1 - clampedA));
 }
 
 /**
- * Clusters traffic signal nodes within 35m so multi-node intersections count as one crossing.
+ * Clusters traffic signal nodes within ~32m so multi-node intersections count as one crossing.
  */
 export function clusterTrafficSignals(
   nodes: Array<{
@@ -180,34 +206,48 @@ export function clusterTrafficSignals(
     tags: string;
     distanceFromStartMeters?: number;
   }>,
-  clusterRadiusMeters = 35,
+  clusterRadiusMeters = 32,
 ): TrafficSignalCluster[] {
   const clusters: Array<{
     sumLng: number;
     sumLat: number;
+    sumDist: number;
     count: number;
-    minDistFromStart: number;
     tags: string;
   }> = [];
 
   for (const node of nodes) {
-    const distFromStart = safeFinite(node.distanceFromStartMeters, 0);
-    const existing = clusters.find(
-      (c) =>
-        haversineMeters(c.sumLng / c.count, c.sumLat / c.count, node.lng, node.lat) <=
-        clusterRadiusMeters,
-    );
-    if (existing) {
-      existing.sumLng += node.lng;
-      existing.sumLat += node.lat;
-      existing.count += 1;
-      existing.minDistFromStart = Math.min(existing.minDistFromStart, distFromStart);
+    if (!Number.isFinite(node.lng) || !Number.isFinite(node.lat)) continue;
+
+    let nearestCluster: (typeof clusters)[number] | null = null;
+    let nearestDist = Infinity;
+
+    for (const c of clusters) {
+      const d = haversineMeters(
+        c.sumLng / c.count,
+        c.sumLat / c.count,
+        node.lng,
+        node.lat,
+      );
+      if (d <= clusterRadiusMeters && d < nearestDist) {
+        nearestDist = d;
+        nearestCluster = c;
+      }
+    }
+
+    const distFromStart = toFiniteNumber(node.distanceFromStartMeters, 0);
+
+    if (nearestCluster) {
+      nearestCluster.sumLng += node.lng;
+      nearestCluster.sumLat += node.lat;
+      nearestCluster.sumDist += distFromStart;
+      nearestCluster.count += 1;
     } else {
       clusters.push({
         sumLng: node.lng,
         sumLat: node.lat,
+        sumDist: distFromStart,
         count: 1,
-        minDistFromStart: distFromStart,
         tags: node.tags,
       });
     }
@@ -218,15 +258,16 @@ export function clusterTrafficSignals(
     lng: c.sumLng / c.count,
     lat: c.sumLat / c.count,
     nodeCount: c.count,
-    distanceFromStartMeters: c.minDistFromStart,
+    distanceFromStartMeters: Math.round(c.sumDist / c.count),
     tags: c.tags,
   }));
 }
 
 /**
  * Finds the nearest point index along the geometry starting from `startIdx`
- * matching a BRouter message end coordinate. Searches a fast near window first
- * and expands to the remainder of the track if a single OSM way spans >250 points.
+ * matching a BRouter message end coordinate.
+ * Uses cosine-scaled distance at `targetLat`, scans a forward window (+250) first,
+ * and falls back to scanning the remainder of the track if no match within ~25m is found.
  */
 function findMatchingCoordIndex(
   coords: [number, number, number][],
@@ -234,30 +275,40 @@ function findMatchingCoordIndex(
   targetLat: number,
   startIdx: number,
 ): number {
-  const maxIdx = coords.length - 1;
-  if (startIdx >= maxIdx) return maxIdx;
+  if (coords.length === 0) return 0;
+  const safeStart = Math.max(0, Math.min(startIdx, coords.length - 1));
+  if (!Number.isFinite(targetLng) || !Number.isFinite(targetLat)) {
+    return Math.min(safeStart + 1, coords.length - 1);
+  }
 
-  let bestIdx = Math.min(startIdx + 1, maxIdx);
+  const cosLat = Math.max(0.01, Math.cos((targetLat * Math.PI) / 180));
+  const scaledDist = (lng: number, lat: number) =>
+    Math.hypot((lng - targetLng) * cosLat, lat - targetLat);
+
+  const exactThresholdDeg = 0.000015; // ~1.6 m
+  const windowMatchThresholdDeg = 0.000225; // ~25 m
+
+  let bestIdx = Math.min(safeStart + 1, coords.length - 1);
   let bestDist = Infinity;
 
-  const nearLimit = Math.min(coords.length, startIdx + 250);
-  for (let i = startIdx; i < nearLimit; i++) {
-    const d = Math.hypot(coords[i][0] - targetLng, coords[i][1] - targetLat);
+  const searchLimit = Math.min(coords.length, safeStart + 250);
+  for (let i = safeStart; i < searchLimit; i++) {
+    const d = scaledDist(coords[i][0], coords[i][1]);
     if (d < bestDist) {
       bestDist = d;
       bestIdx = i;
-      if (d < 0.000015) return bestIdx; // ~1.5 meters exact match
+      if (d < exactThresholdDeg) return bestIdx;
     }
   }
 
-  // If no close match in the first 250 vertices, scan the rest of the track
-  if (bestDist > 0.00015 && nearLimit < coords.length) {
-    for (let i = nearLimit; i < coords.length; i++) {
-      const d = Math.hypot(coords[i][0] - targetLng, coords[i][1] - targetLat);
+  // Fallback: scan the rest of the track when no close match existed in the local window
+  if (bestDist > windowMatchThresholdDeg && searchLimit < coords.length) {
+    for (let i = searchLimit; i < coords.length; i++) {
+      const d = scaledDist(coords[i][0], coords[i][1]);
       if (d < bestDist) {
         bestDist = d;
         bestIdx = i;
-        if (d < 0.000015) return bestIdx;
+        if (d < exactThresholdDeg) break;
       }
     }
   }
@@ -265,64 +316,294 @@ function findMatchingCoordIndex(
   return bestIdx;
 }
 
+/**
+ * Exact command-code mapping matching upstream `abrensch/brouter` `VoiceHint.java`.
+ */
 function mapVoiceHintCommand(
-  cmd: number,
+  cmdCode: number,
   exitNumber: number,
 ): { maneuver: TurnManeuver; text: string } {
-  switch (cmd) {
-    case 1:
+  switch (cmdCode) {
+    case 1: // C
       return { maneuver: 'continue', text: 'Continue straight' };
-    case 2:
+    case 2: // TL
+      return { maneuver: 'turn-left', text: 'Turn left' };
+    case 3: // TSLL
       return { maneuver: 'slight-left', text: 'Turn slight left' };
-    case 3:
-      return { maneuver: 'turn-left', text: 'Turn left' };
-    case 4:
-      return { maneuver: 'turn-left', text: 'Turn left' };
-    case 5:
+    case 4: // TSHL
       return { maneuver: 'sharp-left', text: 'Turn sharp left' };
-    case 6:
+    case 5: // TR
       return { maneuver: 'turn-right', text: 'Turn right' };
-    case 7:
+    case 6: // TSLR
       return { maneuver: 'slight-right', text: 'Turn slight right' };
-    case 8:
+    case 7: // TSHR
       return { maneuver: 'sharp-right', text: 'Turn sharp right' };
-    case 9:
+    case 8: // KL
       return { maneuver: 'keep-left', text: 'Keep left' };
-    case 10:
+    case 9: // KR
       return { maneuver: 'keep-right', text: 'Keep right' };
-    case 11:
+    case 10: // TLU
+    case 11: // TRU
+    case 15: // TU
       return { maneuver: 'u-turn', text: 'Make a U-turn' };
-    case 12:
-    case 13:
-    case 14: {
-      const exitStr = exitNumber > 0 ? ` (exit ${exitNumber})` : '';
-      return { maneuver: 'roundabout', text: `Take roundabout${exitStr}` };
-    }
+    case 12: // OFFR
+      return { maneuver: 'continue', text: 'Follow route' };
+    case 13: // RNDB
+    case 14: // RNLB
+      return {
+        maneuver: 'roundabout',
+        text:
+          exitNumber > 0
+            ? `At roundabout, take exit ${exitNumber}`
+            : 'Enter roundabout',
+      };
+    case 17: // EL
+      return { maneuver: 'keep-left', text: 'Exit left' };
+    case 18: // ER
+      return { maneuver: 'keep-right', text: 'Exit right' };
+    case 100: // END
+      return { maneuver: 'arrive', text: 'Arrive at destination' };
     default:
-      return { maneuver: 'continue', text: 'Continue along route' };
+      return { maneuver: 'continue', text: 'Continue straight' };
   }
 }
 
-function computeCumulativeDistances(coords: [number, number, number][]): number[] {
-  const cum: number[] = [0];
-  let running = 0;
-  for (let i = 1; i < coords.length; i++) {
-    running += haversineMeters(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]);
-    cum.push(running);
+function isBikewayMeta(meta: WayContextMeta | undefined): boolean {
+  return Boolean(meta && (meta.highway === 'cycleway' || meta.bicycleRoad));
+}
+
+function enrichTurnText(
+  baseText: string,
+  maneuver: TurnManeuver,
+  inCategory: SurfaceCategory,
+  outCategory: SurfaceCategory,
+  inMeta: WayContextMeta | undefined,
+  outMeta: WayContextMeta | undefined,
+): string {
+  if (maneuver === 'arrive') return baseText;
+
+  let text = baseText;
+
+  if (
+    maneuver !== 'roundabout' &&
+    isBikewayMeta(outMeta) &&
+    !isBikewayMeta(inMeta)
+  ) {
+    text += ' onto bikeway';
   }
-  return cum;
+
+  if (outCategory === 'cobblestone' && inCategory !== 'cobblestone') {
+    text += ' (cobblestone ahead)';
+  } else if (outCategory === 'unpaved' && inCategory !== 'unpaved') {
+    text += ' (unpaved ahead)';
+  }
+
+  return text;
+}
+
+export interface DecodeVoiceHintsContext {
+  rawToCleanIdx?: number[];
+  incomingCategories?: SurfaceCategory[];
+  outgoingCategories?: SurfaceCategory[];
+  incomingMeta?: WayContextMeta[];
+  outgoingMeta?: WayContextMeta[];
+}
+
+export function decodeVoiceHints(
+  rawHints: Array<Array<number | string>> | undefined,
+  coordinates: [number, number, number][],
+  routeDist: number[],
+  coordCategories: SurfaceCategory[],
+  totalDistanceMeters: number,
+  context?: DecodeVoiceHintsContext,
+): TurnInstruction[] {
+  if (!Array.isArray(rawHints) || rawHints.length === 0 || coordinates.length === 0) {
+    return [];
+  }
+
+  const instructions: TurnInstruction[] = [];
+  const lastIdx = coordinates.length - 1;
+  const rawToCleanIdx = context?.rawToCleanIdx;
+
+  for (const tuple of rawHints) {
+    if (!Array.isArray(tuple) || tuple.length < 2) continue;
+
+    const rawCoordIdx = toFiniteNumber(tuple[0], -1);
+    const cmdCode = Math.round(toFiniteNumber(tuple[1], 1));
+    if (rawCoordIdx < 0) continue;
+
+    const roundedRawIdx = Math.round(rawCoordIdx);
+    const mappedIdx =
+      rawToCleanIdx && rawToCleanIdx.length > 0
+        ? rawToCleanIdx[
+            Math.max(0, Math.min(rawToCleanIdx.length - 1, roundedRawIdx))
+          ]
+        : roundedRawIdx;
+    const coordIndex = Math.max(0, Math.min(lastIdx, mappedIdx));
+
+    const exitNo = Math.max(0, Math.round(toFiniteNumber(tuple[2], 0)));
+    const turnAngleDeg = Math.round(toFiniteNumber(tuple[4], 0));
+
+    const outCategory =
+      context?.outgoingCategories?.[coordIndex] ??
+      coordCategories[coordIndex] ??
+      'unknown';
+    const inCategory =
+      context?.incomingCategories?.[coordIndex] ??
+      (coordIndex > 0 ? (coordCategories[coordIndex - 1] ?? outCategory) : outCategory);
+    const outMeta = context?.outgoingMeta?.[coordIndex];
+    const inMeta = context?.incomingMeta?.[coordIndex];
+
+    // Prune noisy "Continue straight" (cmd=1) micro-cues with <20 deg angle & no surface change
+    if (
+      cmdCode === 1 &&
+      Math.abs(turnAngleDeg) < 20 &&
+      outCategory === inCategory
+    ) {
+      continue;
+    }
+
+    const { maneuver, text: baseText } = mapVoiceHintCommand(cmdCode, exitNo);
+    const text = enrichTurnText(
+      baseText,
+      maneuver,
+      inCategory,
+      outCategory,
+      inMeta,
+      outMeta,
+    );
+    const coord = coordinates[coordIndex];
+    const distFromStart = Math.round(routeDist[coordIndex] ?? 0);
+
+    const item: TurnInstruction = {
+      index: instructions.length,
+      coordIndex,
+      lng: coord[0],
+      lat: coord[1],
+      maneuver,
+      text,
+      distanceFromStartMeters: distFromStart,
+      segmentDistanceMeters: 0,
+      turnAngleDeg,
+      surfaceCategory: outCategory,
+    };
+
+    if (maneuver === 'roundabout' && exitNo > 0) {
+      item.exitNumber = exitNo;
+    }
+
+    instructions.push(item);
+  }
+
+  if (instructions.length === 0) {
+    return [];
+  }
+
+  // Append final arrival instruction unless BRouter already emitted cmd=100 (END)
+  const finalDist = Math.round(routeDist[lastIdx] ?? totalDistanceMeters);
+  if (instructions[instructions.length - 1].maneuver !== 'arrive') {
+    const dest = coordinates[lastIdx];
+    const finalCat =
+      context?.incomingCategories?.[lastIdx] ??
+      coordCategories[lastIdx] ??
+      'unknown';
+    instructions.push({
+      index: instructions.length,
+      coordIndex: lastIdx,
+      lng: dest[0],
+      lat: dest[1],
+      maneuver: 'arrive',
+      text: 'Arrive at destination',
+      distanceFromStartMeters: finalDist,
+      segmentDistanceMeters: 0,
+      turnAngleDeg: 0,
+      surfaceCategory: finalCat,
+    });
+  }
+
+  // Recompute sequential indices and accurate leg distances between kept instructions
+  for (let i = 0; i < instructions.length; i++) {
+    instructions[i].index = i;
+    if (instructions[i].maneuver === 'arrive') {
+      instructions[i].segmentDistanceMeters = 0;
+    } else {
+      const nextDist =
+        i + 1 < instructions.length
+          ? instructions[i + 1].distanceFromStartMeters
+          : finalDist;
+      instructions[i].segmentDistanceMeters = Math.max(
+        0,
+        nextDist - instructions[i].distanceFromStartMeters,
+      );
+    }
+  }
+
+  return instructions;
+}
+
+function computeHysteresisAscendDescend(
+  coordinates: [number, number, number][],
+  deadbandMeters = 1.5,
+): { ascend: number; descend: number } {
+  if (coordinates.length < 2) return { ascend: 0, descend: 0 };
+
+  let refEle = coordinates[0][2];
+  let ascend = 0;
+  let descend = 0;
+
+  for (let i = 1; i < coordinates.length; i++) {
+    const ele = coordinates[i][2];
+    const diff = ele - refEle;
+    if (diff >= deadbandMeters) {
+      ascend += diff;
+      refEle = ele;
+    } else if (diff <= -deadbandMeters) {
+      descend += -diff;
+      refEle = ele;
+    }
+  }
+
+  return { ascend: Math.round(ascend), descend: Math.round(descend) };
+}
+
+function computeSmoothedGrades(
+  coordinates: [number, number, number][],
+  routeDist: number[],
+  minWindowMeters = 30,
+): number[] {
+  const n = coordinates.length;
+  const grades = new Array<number>(n).fill(0);
+  if (n < 2) return grades;
+
+  for (let i = 0; i < n; i++) {
+    let lo = i;
+    let hi = i;
+    while (routeDist[hi] - routeDist[lo] < minWindowMeters && (lo > 0 || hi < n - 1)) {
+      if (lo > 0) lo--;
+      if (hi < n - 1) hi++;
+    }
+    const span = routeDist[hi] - routeDist[lo];
+    if (span >= 5) {
+      const rawGrade = ((coordinates[hi][2] - coordinates[lo][2]) / span) * 100;
+      grades[i] = round1(Math.max(-35, Math.min(35, rawGrade)));
+    }
+  }
+
+  return grades;
 }
 
 function buildElevationProfileAndStats(
-  coords: [number, number, number][],
-  cumDist: number[],
+  coordinates: [number, number, number][],
+  routeDist: number[],
   coordCategories: SurfaceCategory[],
-  reportedAscend: number | null,
-): { profile: ElevationPoint[]; stats: ElevationStats } {
-  if (coords.length === 0) {
+  rawFilteredAscend: unknown,
+  rawPlainAscend: unknown,
+): { elevationProfile: ElevationPoint[]; elevationStats: ElevationStats } {
+  const n = coordinates.length;
+  if (n === 0) {
     return {
-      profile: [],
-      stats: {
+      elevationProfile: [],
+      elevationStats: {
         ascendMeters: 0,
         descendMeters: 0,
         minElevationMeters: 0,
@@ -333,104 +614,112 @@ function buildElevationProfileAndStats(
     };
   }
 
-  let calcAscend = 0;
-  let calcDescend = 0;
-  let minEle = Infinity;
-  let maxEle = -Infinity;
-  let maxGrade = 0;
-  let minGrade = 0;
+  const grades = computeSmoothedGrades(coordinates, routeDist);
 
-  const profile: ElevationPoint[] = [];
+  let minEle = coordinates[0][2];
+  let maxEle = coordinates[0][2];
+  let minEleIdx = 0;
+  let maxEleIdx = 0;
+  let maxGrade = grades[0];
+  let minGrade = grades[0];
+  let maxGradeIdx = 0;
+  let minGradeIdx = 0;
 
-  for (let i = 0; i < coords.length; i++) {
-    const [lng, lat, rawEle] = coords[i];
-    const ele = safeFinite(rawEle, 0);
-    if (ele < minEle) minEle = ele;
-    if (ele > maxEle) maxEle = ele;
+  for (let i = 1; i < n; i++) {
+    const ele = coordinates[i][2];
+    if (ele < minEle) {
+      minEle = ele;
+      minEleIdx = i;
+    }
+    if (ele > maxEle) {
+      maxEle = ele;
+      maxEleIdx = i;
+    }
+    if (grades[i] > maxGrade) {
+      maxGrade = grades[i];
+      maxGradeIdx = i;
+    }
+    if (grades[i] < minGrade) {
+      minGrade = grades[i];
+      minGradeIdx = i;
+    }
+  }
 
-    let grade = 0;
-    if (i > 0) {
-      const prevEle = safeFinite(coords[i - 1][2], ele);
-      const dEle = ele - prevEle;
-      const dDist = cumDist[i] - cumDist[i - 1];
-      if (dEle > 0) calcAscend += dEle;
-      else if (dEle < 0) calcDescend += Math.abs(dEle);
+  const fallbackGain = computeHysteresisAscendDescend(coordinates);
+  const parsedAscend = Number(rawFilteredAscend);
+  const ascendMeters =
+    rawFilteredAscend !== undefined && Number.isFinite(parsedAscend) && parsedAscend >= 0
+      ? Math.round(parsedAscend)
+      : fallbackGain.ascend;
 
-      if (dDist >= 2) {
-        grade = Math.max(-35, Math.min(35, (dEle / dDist) * 100));
-        if (grade > maxGrade) maxGrade = grade;
-        if (grade < minGrade) minGrade = grade;
+  const parsedPlainAscend = Number(rawPlainAscend);
+  const descendMeters =
+    rawPlainAscend !== undefined && Number.isFinite(parsedPlainAscend)
+      ? Math.max(0, Math.round(ascendMeters - parsedPlainAscend))
+      : fallbackGain.descend;
+
+  const elevationStats: ElevationStats = {
+    ascendMeters,
+    descendMeters,
+    minElevationMeters: round1(minEle),
+    maxElevationMeters: round1(maxEle),
+    maxGradePercent: round1(maxGrade),
+    minGradePercent: round1(minGrade),
+  };
+
+  let selectedIndices: number[];
+  if (n <= MAX_ELEVATION_PROFILE_POINTS) {
+    selectedIndices = Array.from({ length: n }, (_, i) => i);
+  } else {
+    const forced = new Set<number>([
+      0,
+      n - 1,
+      minEleIdx,
+      maxEleIdx,
+      maxGradeIdx,
+      minGradeIdx,
+    ]);
+
+    // Bucket interior indices [1..n-2] and preserve min + max elevation per bucket
+    const remainingBudget = Math.max(2, MAX_ELEVATION_PROFILE_POINTS - forced.size);
+    const bucketCount = Math.max(1, Math.floor(remainingBudget / 2));
+    const interiorSpan = n - 2;
+
+    for (let b = 0; b < bucketCount; b++) {
+      const start = 1 + Math.floor((b * interiorSpan) / bucketCount);
+      const end = Math.max(
+        start + 1,
+        1 + Math.floor(((b + 1) * interiorSpan) / bucketCount),
+      );
+      let bMinIdx = start;
+      let bMaxIdx = start;
+      for (let i = start; i < end && i < n - 1; i++) {
+        if (coordinates[i][2] < coordinates[bMinIdx][2]) bMinIdx = i;
+        if (coordinates[i][2] > coordinates[bMaxIdx][2]) bMaxIdx = i;
       }
+      forced.add(bMinIdx);
+      forced.add(bMaxIdx);
     }
 
-    profile.push({
-      distanceMeters: cumDist[i],
-      elevationMeters: ele,
-      gradePercent: Number(grade.toFixed(1)),
-      lng,
-      lat,
-      coordIndex: i,
-      category: coordCategories[i] ?? 'unknown',
-    });
+    selectedIndices = Array.from(forced).sort((a, b) => a - b);
+    if (selectedIndices.length > MAX_ELEVATION_PROFILE_POINTS) {
+      const trimmed = selectedIndices.slice(0, MAX_ELEVATION_PROFILE_POINTS - 1);
+      trimmed.push(n - 1);
+      selectedIndices = trimmed;
+    }
   }
 
-  const ascendMeters =
-    reportedAscend !== null && reportedAscend >= 0 ? reportedAscend : Math.round(calcAscend);
-  const descendMeters = Math.round(calcDescend);
+  const elevationProfile: ElevationPoint[] = selectedIndices.map((idx) => ({
+    distanceMeters: round1(routeDist[idx]),
+    elevationMeters: round1(coordinates[idx][2]),
+    gradePercent: grades[idx],
+    lng: coordinates[idx][0],
+    lat: coordinates[idx][1],
+    coordIndex: idx,
+    category: coordCategories[idx] ?? 'unknown',
+  }));
 
-  return {
-    profile,
-    stats: {
-      ascendMeters,
-      descendMeters,
-      minElevationMeters: Number.isFinite(minEle) ? minEle : 0,
-      maxElevationMeters: Number.isFinite(maxEle) ? maxEle : 0,
-      maxGradePercent: Number(maxGrade.toFixed(1)),
-      minGradePercent: Number(minGrade.toFixed(1)),
-    },
-  };
-}
-
-function parseTurnInstructions(
-  voicehints: Array<Array<number | string>> | undefined,
-  coords: [number, number, number][],
-  cumDist: number[],
-  coordCategories: SurfaceCategory[],
-): TurnInstruction[] {
-  if (!Array.isArray(voicehints) || voicehints.length === 0 || coords.length === 0) {
-    return [];
-  }
-
-  const instructions: TurnInstruction[] = [];
-  for (let i = 0; i < voicehints.length; i++) {
-    const row = voicehints[i];
-    if (!Array.isArray(row) || row.length < 2) continue;
-
-    const rawCoordIdx = Math.round(safeFinite(row[0], 0));
-    const coordIndex = Math.max(0, Math.min(coords.length - 1, rawCoordIdx));
-    const cmd = Math.round(safeFinite(row[1], 1));
-    const exitNumber = Math.round(safeFinite(row[2], 0));
-    const segDist = Math.max(0, safeFinite(row[3], 0));
-    const turnAngleDeg = safeFinite(row[4], 0);
-    const { maneuver, text } = mapVoiceHintCommand(cmd, exitNumber);
-    const [lng, lat] = coords[coordIndex];
-
-    instructions.push({
-      index: instructions.length,
-      coordIndex,
-      lng,
-      lat,
-      maneuver,
-      text,
-      distanceFromStartMeters: cumDist[coordIndex] ?? 0,
-      segmentDistanceMeters: segDist,
-      turnAngleDeg,
-      ...(exitNumber > 0 ? { exitNumber } : {}),
-      surfaceCategory: coordCategories[coordIndex] ?? 'unknown',
-    });
-  }
-
-  return instructions;
+  return { elevationProfile, elevationStats };
 }
 
 export function analyzeBRouterGeoJson(
@@ -439,35 +728,57 @@ export function analyzeBRouterGeoJson(
   name: string,
   profileUsed: string,
 ): AnalyzedRoute {
-  const feature = geojson.features[0];
-  if (!feature) {
+  const feature = geojson.features?.[0];
+  if (!feature || !feature.geometry || !Array.isArray(feature.geometry.coordinates)) {
     throw new Error('BRouter returned an empty route.');
   }
 
   const props = feature.properties ?? {};
-  const rawCoords = feature.geometry?.coordinates ?? [];
-  const coordinates: [number, number, number][] = rawCoords
-    .filter((c) => Number.isFinite(c[0]) && Number.isFinite(c[1]))
-    .map((c) => [c[0], c[1], safeFinite(c[2], 0)]);
+  const rawCoords = feature.geometry.coordinates;
 
-  const cumDist = computeCumulativeDistances(coordinates);
-  const geomLengthMeters = cumDist[cumDist.length - 1] ?? 0;
+  // Sanitize coordinates while preserving raw->clean index mapping so voicehints never drift
+  const coordinates: [number, number, number][] = [];
+  const rawToCleanIdx: number[] = new Array<number>(rawCoords.length).fill(0);
+  let lastValidEle = 0;
 
-  const parsedTrackLen = Number(props['track-length']);
-  const distanceMeters =
-    Number.isFinite(parsedTrackLen) && parsedTrackLen > 0
-      ? parsedTrackLen
-      : Math.round(geomLengthMeters);
+  for (let rawIdx = 0; rawIdx < rawCoords.length; rawIdx++) {
+    const c = rawCoords[rawIdx];
+    if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) {
+      rawToCleanIdx[rawIdx] = Math.max(0, coordinates.length - 1);
+      continue;
+    }
+    const ele = c[2] !== undefined && Number.isFinite(c[2]) ? c[2] : lastValidEle;
+    lastValidEle = ele;
+    coordinates.push([c[0], c[1], ele]);
+    rawToCleanIdx[rawIdx] = coordinates.length - 1;
+  }
 
-  const parsedDuration = Number(props['total-time']);
-  const durationSeconds =
-    Number.isFinite(parsedDuration) && parsedDuration >= 0
-      ? parsedDuration
-      : Math.round(distanceMeters / 4.5);
+  if (coordinates.length === 0) {
+    throw new Error('BRouter returned a route with no valid coordinates.');
+  }
 
-  const parsedAscend = Number(props['filtered ascend']);
-  const reportedAscend =
-    Number.isFinite(parsedAscend) && parsedAscend >= 0 ? parsedAscend : null;
+  // Precompute cumulative Haversine distances along the full track
+  const cumDist: number[] = new Array<number>(coordinates.length).fill(0);
+  for (let i = 1; i < coordinates.length; i++) {
+    cumDist[i] =
+      cumDist[i - 1] +
+      haversineMeters(
+        coordinates[i - 1][0],
+        coordinates[i - 1][1],
+        coordinates[i][0],
+        coordinates[i][1],
+      );
+  }
+
+  // Unified distance axis shared by segments, elevationProfile, signals, and turnInstructions
+  const routeDist: number[] = cumDist.slice();
+
+  const trackGeomMeters = cumDist[coordinates.length - 1] ?? 0;
+  const distanceMeters = Math.max(
+    0,
+    toFiniteNumber(props['track-length'], trackGeomMeters),
+  );
+  const durationSeconds = Math.max(0, toFiniteNumber(props['total-time'], 0));
 
   const surfaceStats: SurfaceStats = {
     smooth: 0,
@@ -477,8 +788,19 @@ export function analyzeBRouterGeoJson(
     unknown: 0,
   };
 
+  const coordCategories: SurfaceCategory[] = new Array<SurfaceCategory>(
+    coordinates.length,
+  ).fill('unknown');
+  const incomingCategories: SurfaceCategory[] = new Array<SurfaceCategory>(
+    coordinates.length,
+  ).fill('unknown');
+  const outgoingCategories: SurfaceCategory[] = new Array<SurfaceCategory>(
+    coordinates.length,
+  ).fill('unknown');
+  const incomingMeta: WayContextMeta[] = new Array<WayContextMeta>(coordinates.length);
+  const outgoingMeta: WayContextMeta[] = new Array<WayContextMeta>(coordinates.length);
+
   const segments: AnalyzedSegment[] = [];
-  const coordCategories: SurfaceCategory[] = new Array(coordinates.length).fill('unknown');
   const rawSignalNodes: Array<{
     lng: number;
     lat: number;
@@ -486,81 +808,120 @@ export function analyzeBRouterGeoJson(
     distanceFromStartMeters: number;
   }> = [];
 
-  const messages = props.messages ?? [];
-  if (messages.length > 1) {
-    const header = messages[0];
-    const col = (key: string) => header.indexOf(key);
-    const lngIdx = col('Longitude');
-    const latIdx = col('Latitude');
-    const distIdx = col('Distance');
-    const wayTagsIdx = col('WayTags');
-    const nodeTagsIdx = col('NodeTags');
-    const timeIdx = col('Time');
+  const messages = Array.isArray(props.messages) ? props.messages : [];
+  const header = messages.length > 1 && Array.isArray(messages[0]) ? messages[0] : null;
+  const col = (key: string) => (header ? header.indexOf(key) : -1);
+  const lngIdx = col('Longitude');
+  const latIdx = col('Latitude');
+  const distIdx = col('Distance');
+  const wayTagsIdx = col('WayTags');
+  const nodeTagsIdx = col('NodeTags');
+  const timeIdx = col('Time');
 
-    const hasCoordsInMessages = lngIdx >= 0 && latIdx >= 0;
-
+  if (header && lngIdx >= 0 && latIdx >= 0) {
     let cursorIdx = 0;
-    let runningDistMeters = 0;
     let prevCumulativeTime = 0;
+    let cumulativeSegDist = 0;
+    let lastCategory: SurfaceCategory = 'unknown';
+    let lastMeta: WayContextMeta = { highway: null, bicycleRoad: false };
+    let hasParsedAnySegment = false;
 
     for (let i = 1; i < messages.length; i++) {
       const row = messages[i];
-      const segDist = distIdx >= 0 ? Math.max(0, safeFinite(row[distIdx], 0)) : 0;
+      if (!Array.isArray(row)) continue;
+
+      const rawLng = toFiniteNumber(row[lngIdx], Number.NaN);
+      const rawLat = toFiniteNumber(row[latIdx], Number.NaN);
+      if (!Number.isFinite(rawLng) || !Number.isFinite(rawLat)) continue;
+
+      const msgLng = rawLng / 1_000_000;
+      const msgLat = rawLat / 1_000_000;
+      const segDist = distIdx >= 0 ? Math.max(0, toFiniteNumber(row[distIdx], 0)) : 0;
       const rawWayTags = wayTagsIdx >= 0 ? (row[wayTagsIdx] ?? '') : '';
       const rawNodeTags = nodeTagsIdx >= 0 ? (row[nodeTagsIdx] ?? '') : '';
       const cumulativeTime =
-        timeIdx >= 0 ? safeFinite(row[timeIdx], prevCumulativeTime) : prevCumulativeTime;
+        timeIdx >= 0
+          ? toFiniteNumber(row[timeIdx], prevCumulativeTime)
+          : prevCumulativeTime;
       const segTime = Math.max(0, cumulativeTime - prevCumulativeTime);
       prevCumulativeTime = cumulativeTime;
 
       const wayTags = parseTags(rawWayTags);
       const nodeTags = parseTags(rawNodeTags);
       const category = classifySegmentSurface(wayTags);
-      const isRoughSmoothness = Boolean(
-        wayTags['smoothness'] && BAD_SMOOTHNESS.has(wayTags['smoothness']),
-      );
+      const isRoughSmoothness = hasRoughSmoothness(wayTags);
+      const wayMeta: WayContextMeta = {
+        highway: wayTags['highway'] ?? null,
+        bicycleRoad: wayTags['bicycle_road'] === 'yes',
+      };
+
+      const endIdx = findMatchingCoordIndex(coordinates, msgLng, msgLat, cursorIdx);
+
+      const startDistanceMeters = cumulativeSegDist;
+      const endDistanceMeters = startDistanceMeters + segDist;
+      cumulativeSegDist = endDistanceMeters;
+
+      // Always collect traffic signals even on zero-distance node-only messages
+      if (isTrafficSignalNode(nodeTags)) {
+        rawSignalNodes.push({
+          lng: msgLng,
+          lat: msgLat,
+          tags: rawNodeTags,
+          distanceFromStartMeters: endDistanceMeters,
+        });
+      }
+
+      // Skip degenerate zero-length synthetic segments (e.g. node-only barrier/signal rows)
+      if (endIdx === cursorIdx && segDist === 0) {
+        continue;
+      }
 
       surfaceStats[category] += segDist;
+      lastCategory = category;
+      lastMeta = wayMeta;
+      hasParsedAnySegment = true;
 
-      const startDistanceMeters = runningDistMeters;
-      const endDistanceMeters = runningDistMeters + segDist;
-      runningDistMeters = endDistanceMeters;
+      // Calibrate unified routeDist along [cursorIdx..endIdx] using Haversine proportions
+      const geomStart = cumDist[cursorIdx];
+      const geomSpan = cumDist[endIdx] - geomStart;
+      routeDist[cursorIdx] = startDistanceMeters;
+      for (let k = cursorIdx + 1; k <= endIdx; k++) {
+        routeDist[k] =
+          geomSpan > 1e-6
+            ? startDistanceMeters + ((cumDist[k] - geomStart) / geomSpan) * segDist
+            : endDistanceMeters;
+      }
 
-      let endIdx: number;
-      if (hasCoordsInMessages) {
-        const msgLng = safeFinite(row[lngIdx], Number.NaN) / 1_000_000;
-        const msgLat = safeFinite(row[latIdx], Number.NaN) / 1_000_000;
-        if (Number.isFinite(msgLng) && Number.isFinite(msgLat) && coordinates.length > 0) {
-          endIdx = findMatchingCoordIndex(coordinates, msgLng, msgLat, cursorIdx);
-          if (isTrafficSignalNode(nodeTags)) {
-            rawSignalNodes.push({
-              lng: msgLng,
-              lat: msgLat,
-              tags: rawNodeTags,
-              distanceFromStartMeters: endDistanceMeters,
-            });
-          }
-        } else {
-          endIdx = Math.max(cursorIdx, coordinates.length - 1);
-        }
-      } else {
-        endIdx = Math.max(cursorIdx, coordinates.length - 1);
+      // Track incoming/outgoing categories & way metadata cleanly across segment boundaries
+      for (let k = cursorIdx; k < endIdx; k++) {
+        outgoingCategories[k] = category;
+        outgoingMeta[k] = wayMeta;
+      }
+      for (let k = cursorIdx + 1; k <= endIdx; k++) {
+        incomingCategories[k] = category;
+        incomingMeta[k] = wayMeta;
+        coordCategories[k] = category;
+      }
+      if (cursorIdx === 0) {
+        coordCategories[0] = category;
+        incomingCategories[0] = category;
+        incomingMeta[0] = wayMeta;
       }
 
       const slice: [number, number][] = [];
-      for (let k = cursorIdx; k <= endIdx && k < coordinates.length; k++) {
+      for (let k = cursorIdx; k <= endIdx; k++) {
         slice.push([coordinates[k][0], coordinates[k][1]]);
-        coordCategories[k] = category;
       }
-      if (slice.length === 1 && coordinates.length > 0) {
-        const lastPt = coordinates[Math.min(endIdx, coordinates.length - 1)];
-        slice.push([lastPt[0], lastPt[1]]);
+      if (slice.length === 1) {
+        slice.push([msgLng, msgLat]);
       }
 
-      const startEle = coordinates[cursorIdx]?.[2] ?? 0;
-      const endEle = coordinates[Math.min(endIdx, coordinates.length - 1)]?.[2] ?? startEle;
+      const startEle = coordinates[cursorIdx][2];
+      const endEle = coordinates[endIdx][2];
       const avgGradePercent =
-        segDist >= 2 ? Number((((endEle - startEle) / segDist) * 100).toFixed(1)) : 0;
+        segDist >= 5
+          ? round1(Math.max(-35, Math.min(35, ((endEle - startEle) / segDist) * 100)))
+          : 0;
 
       cursorIdx = endIdx;
 
@@ -582,20 +943,34 @@ export function analyzeBRouterGeoJson(
         });
       }
     }
+
+    // Propagate final segment category & calibrated distance to any trailing geometry vertices
+    if (hasParsedAnySegment) {
+      outgoingCategories[cursorIdx] = lastCategory;
+      outgoingMeta[cursorIdx] = lastMeta;
+      for (let k = cursorIdx + 1; k < coordinates.length; k++) {
+        routeDist[k] = cumulativeSegDist + (cumDist[k] - cumDist[cursorIdx]);
+        coordCategories[k] = lastCategory;
+        incomingCategories[k] = lastCategory;
+        outgoingCategories[k] = lastCategory;
+        incomingMeta[k] = lastMeta;
+        outgoingMeta[k] = lastMeta;
+      }
+    }
   } else {
     surfaceStats.unknown = distanceMeters;
-    const startEle = coordinates[0]?.[2] ?? 0;
-    const endEle = coordinates[coordinates.length - 1]?.[2] ?? startEle;
+    const totalEleDelta =
+      coordinates[coordinates.length - 1][2] - coordinates[0][2];
     const avgGradePercent =
-      distanceMeters >= 2
-        ? Number((((endEle - startEle) / distanceMeters) * 100).toFixed(1))
+      distanceMeters >= 5
+        ? round1(Math.max(-35, Math.min(35, (totalEleDelta / distanceMeters) * 100)))
         : 0;
 
     segments.push({
       coordinates: coordinates.map(([lng, lat]) => [lng, lat]),
       distanceMeters,
       startDistanceMeters: 0,
-      endDistanceMeters: distanceMeters,
+      endDistanceMeters: round1(routeDist[coordinates.length - 1] ?? distanceMeters),
       timeSeconds: durationSeconds,
       avgGradePercent,
       category: 'unknown',
@@ -608,39 +983,50 @@ export function analyzeBRouterGeoJson(
     });
   }
 
-  const { profile: elevationProfile, stats: elevationStats } = buildElevationProfileAndStats(
+  const { elevationProfile, elevationStats } = buildElevationProfileAndStats(
     coordinates,
-    cumDist,
+    routeDist,
     coordCategories,
-    reportedAscend,
+    props['filtered ascend'],
+    props['plain-ascend'],
   );
 
-  const turnInstructions = parseTurnInstructions(
+  const turnInstructions = decodeVoiceHints(
     props.voicehints,
     coordinates,
-    cumDist,
+    routeDist,
     coordCategories,
+    distanceMeters,
+    {
+      rawToCleanIdx,
+      incomingCategories,
+      outgoingCategories,
+      incomingMeta,
+      outgoingMeta,
+    },
   );
 
   const trafficLightJunctions = clusterTrafficSignals(rawSignalNodes);
   const roughMeters = surfaceStats.cobblestone + surfaceStats.unpaved;
   const stoneAndPaverMeters = roughMeters + surfaceStats.paving_stones;
 
-  const totalSurfaceMeters =
+  const knownMeters =
     surfaceStats.smooth +
     surfaceStats.paving_stones +
     surfaceStats.cobblestone +
-    surfaceStats.unpaved +
-    surfaceStats.unknown;
-  const denom = Math.max(1, totalSurfaceMeters || distanceMeters);
-  const unknownFraction = Math.min(1, Math.max(0, surfaceStats.unknown / denom));
-  const knownSurfaceFraction = Number(Math.max(0, Math.min(1, 1 - unknownFraction)).toFixed(4));
+    surfaceStats.unpaved;
+  const categorizedTotal = knownMeters + surfaceStats.unknown;
+  const knownSurfaceFraction =
+    categorizedTotal > 0
+      ? Math.max(0, Math.min(1, Number((knownMeters / categorizedTotal).toFixed(3))))
+      : 0;
 
-  // Compute an intuitive 0..100 "Ride Smoothness" score (including mild uncertainty penalty for untagged roads)
+  // Compute an intuitive 0..100 "Ride Smoothness" score with gentle unknown-tag calibration
   const totalDist = Math.max(1, distanceMeters);
-  const cobbleFraction = surfaceStats.cobblestone / totalDist;
-  const unpavedFraction = surfaceStats.unpaved / totalDist;
-  const paverFraction = surfaceStats.paving_stones / totalDist;
+  const cobbleFraction = Math.min(1, surfaceStats.cobblestone / totalDist);
+  const unpavedFraction = Math.min(1, surfaceStats.unpaved / totalDist);
+  const paverFraction = Math.min(1, surfaceStats.paving_stones / totalDist);
+  const unknownFraction = Math.min(1, surfaceStats.unknown / totalDist);
   const signalsPerKm = trafficLightJunctions.length / Math.max(0.5, totalDist / 1000);
 
   const rawScore =
@@ -648,9 +1034,11 @@ export function analyzeBRouterGeoJson(
     cobbleFraction * 180 -
     unpavedFraction * 120 -
     paverFraction * 45 -
-    unknownFraction * 15 -
+    unknownFraction * 28 -
     Math.min(25, signalsPerKm * 7);
-  const smoothnessScore = Math.max(0, Math.min(100, Math.round(rawScore)));
+  const smoothnessScore = Number.isFinite(rawScore)
+    ? Math.max(0, Math.min(100, Math.round(rawScore)))
+    : 0;
 
   return {
     id,

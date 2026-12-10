@@ -163,14 +163,48 @@ describe('gpxExport', () => {
     expect(withTurns).toContain('Turn left onto Elbchaussee');
   });
 
-  it('builds a valid GeoJSON FeatureCollection via buildGeoJsonString', () => {
+  it('builds a GeoJSON FeatureCollection with 3D route LineString, segments, turn_instruction, signals, and waypoints', () => {
     const route = makeSampleRoute();
     const raw = buildGeoJsonString(route, WAYPOINTS);
     const parsed = JSON.parse(raw) as GeoJSON.FeatureCollection;
 
     expect(parsed.type).toBe('FeatureCollection');
-    expect(Array.isArray(parsed.features)).toBe(true);
-    expect(parsed.features.length).toBeGreaterThanOrEqual(1);
     expect(raw).not.toContain('NaN');
+
+    const routeFeature = parsed.features.find(
+      (f) => f.properties?.['featureType'] === 'route',
+    );
+    expect(routeFeature).toBeDefined();
+    expect(routeFeature?.geometry.type).toBe('LineString');
+    if (routeFeature?.geometry.type === 'LineString') {
+      expect(routeFeature.geometry.coordinates[0]).toHaveLength(3);
+      expect(routeFeature.geometry.coordinates[0][2]).toBeCloseTo(4.2, 1);
+      expect(routeFeature.geometry.coordinates[2][2]).toBeCloseTo(18.8, 1);
+    }
+
+    const segmentFeatures = parsed.features.filter(
+      (f) =>
+        f.geometry.type === 'LineString' &&
+        f.properties?.['featureType'] !== 'route',
+    );
+    expect(segmentFeatures.length).toBeGreaterThanOrEqual(1);
+
+    const turnFeatures = parsed.features.filter(
+      (f) => f.properties?.['featureType'] === 'turn_instruction',
+    );
+    expect(turnFeatures).toHaveLength(1);
+    expect(turnFeatures[0].geometry.type).toBe('Point');
+
+    const signalFeatures = parsed.features.filter(
+      (f) =>
+        f.geometry.type === 'Point' &&
+        String(f.properties?.['featureType'] ?? '').includes('signal'),
+    );
+    expect(signalFeatures).toHaveLength(1);
+
+    const waypointFeatures = parsed.features.filter(
+      (f) => f.properties?.['featureType'] === 'waypoint',
+    );
+    expect(waypointFeatures).toHaveLength(2);
   });
 });

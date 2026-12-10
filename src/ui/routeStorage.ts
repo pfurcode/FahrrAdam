@@ -155,16 +155,16 @@ function writeRouteList(key: string, routes: SavedRoute[]): void {
   safeSetItem(key, JSON.stringify(routes));
 }
 
-function getValidWaypoints(waypoints: Waypoint[]): Waypoint[] {
-  return waypoints
+function sanitizeWaypoints(waypoints: Waypoint[]): Waypoint[] {
+  const valid = waypoints
     .filter((w) => isValidCoord(w.lat, w.lng))
-    .slice(0, 6)
-    .map((w, idx) => ({
-      id: idx === 0 ? 'wp-start' : idx === waypoints.length - 1 ? 'wp-end' : `wp-via-${idx}`,
-      lat: w.lat,
-      lng: w.lng,
-      label: w.label.trim() || `${w.lat.toFixed(4)}, ${w.lng.toFixed(4)}`,
-    }));
+    .slice(0, 6);
+  return valid.map((w, idx, arr) => ({
+    id: idx === 0 ? 'wp-start' : idx === arr.length - 1 ? 'wp-end' : `wp-via-${idx}`,
+    lat: w.lat,
+    lng: w.lng,
+    label: w.label.trim() || `${w.lat.toFixed(4)}, ${w.lng.toFixed(4)}`,
+  }));
 }
 
 export function routeFingerprint(waypoints: Waypoint[]): string {
@@ -194,7 +194,7 @@ export function recordRecentRoute(
   prefs: RoutingPrefs,
   summary?: RouteSummary,
 ): SavedRoute[] {
-  const valid = getValidWaypoints(waypoints);
+  const valid = sanitizeWaypoints(waypoints);
   if (valid.length < 2) return loadRecentRoutes();
 
   const fp = routeFingerprint(valid);
@@ -230,7 +230,7 @@ export function toggleFavoriteRoute(
   prefs: RoutingPrefs,
   summary?: RouteSummary,
 ): { favorited: boolean; favorites: SavedRoute[] } {
-  const valid = getValidWaypoints(waypoints);
+  const valid = sanitizeWaypoints(waypoints);
   const current = loadFavoriteRoutes();
   if (valid.length < 2) {
     return { favorited: false, favorites: current };

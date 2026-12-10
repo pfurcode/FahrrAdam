@@ -1,13 +1,12 @@
 import type { AnalyzedRoute, ExportOptions, Waypoint } from '../types';
 
-// Strip illegal XML 1.0 control characters before escaping entities
-function stripXmlControlChars(str: string): string {
-  // eslint-disable-next-line no-control-regex
-  return str.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
-}
+// Strip XML 1.0 illegal control characters before escaping reserved entities
+// eslint-disable-next-line no-control-regex
+const ILLEGAL_XML_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
 
 function escapeXml(str: string): string {
-  return stripXmlControlChars(str)
+  return str
+    .replace(ILLEGAL_XML_CHARS, '')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
@@ -15,17 +14,60 @@ function escapeXml(str: string): string {
     .replaceAll("'", '&apos;');
 }
 
+function slugify(value: string): string {
+  return value
+    .replaceAll('ä', 'ae')
+    .replaceAll('ö', 'oe')
+    .replaceAll('ü', 'ue')
+    .replaceAll('Ä', 'ae')
+    .replaceAll('Ö', 'oe')
+    .replaceAll('Ü', 'ue')
+    .replaceAll('ß', 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+}
+
+function buildFilename(waypoints: Waypoint[], ext: 'gpx' | 'geojson'): string {
+  const fromSlug = slugify(waypoints[0]?.label ?? '');
+  const toSlug = slugify(waypoints[waypoints.length - 1]?.label ?? '');
+  if (fromSlug && toSlug) {
+    return `fahrradam-${fromSlug}-to-${toSlug}.${ext}`;
+  }
+  if (fromSlug) {
+    return `fahrradam-${fromSlug}.${ext}`;
+  }
+  return `fahrradam-route.${ext}`;
+}
+
+function triggerDownload(content: string, mimeType: string, filename: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function buildGpxString(
   route: AnalyzedRoute,
   waypoints: Waypoint[],
-  options: ExportOptions = {},
+  options?: ExportOptions,
 ): string {
   const fromLabel = waypoints[0]?.label ?? 'Start';
   const toLabel = waypoints[waypoints.length - 1]?.label ?? 'Destination';
-  const trackName = `FahrrAdam: ${fromLabel} to ${toLabel}`;
+  const trackName = `${route.name}: ${fromLabel} to ${toLabel}`;
   const desc = `${route.name} (${(route.distanceMeters / 1000).toFixed(2)} km, ${Math.round(
     route.surfaceStats.cobblestone,
-  )} m cobblestone, ${route.trafficLightJunctions.length} traffic lights)`;
+  )} m cobblestone, ${route.trafficLightJunctions.length} traffic lights, +${Math.round(
+    route.ascendMeters,
+  )} m / -${Math.round(route.descendMeters)} m)`;
 
   const trkpts = route.coordinates
     .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat))
@@ -44,16 +86,19 @@ export function buildGpxString(
         )}</name></wpt>`,
     );
 
-  const turnWpts = options.includeTurnWaypoints
-    ? route.turnInstructions
-        .filter((t) => Number.isFinite(t.lng) && Number.isFinite(t.lat))
-        .map(
-          (t) =>
-            `  <wpt lat="${t.lat.toFixed(6)}" lon="${t.lng.toFixed(6)}"><name>${escapeXml(
-              t.text,
-            )}</name><type>turn</type></wpt>`,
-        )
-    : [];
+  const turnWpts =
+    options?.includeTurnWaypoints && route.turnInstructions.length > 0
+      ? route.turnInstructions
+          .filter((t) => Number.isFinite(t.lng) && Number.isFinite(t.lat))
+          .map(
+            (t) =>
+              `  <wpt lat="${t.lat.toFixed(6)}" lon="${t.lng.toFixed(6)}"><name>${escapeXml(
+                t.text,
+              )}</name><desc>${escapeXml(
+                `${(t.distanceFromStartMeters / 1000).toFixed(2)} km — ${t.maneuver}`,
+              )}</desc><type>turn</type></wpt>`,
+          )
+      : [];
 
   const allWpts = [...routeWpts, ...turnWpts].join('\n');
 
@@ -76,113 +121,171 @@ ${trkpts}
 `;
 }
 
+export function downloadGpx(
+  route: AnalyzedRoute,
+  waypoints: Waypoint[],
+  options?: ExportOptions,
+): void {
+  const xml = buildGpxString(route, waypoints, options);
+  const filename = buildFilename(waypoints, 'gpx');
+  triggerDownload(xml, 'application/gpx+xml', filename);
+}
+
 export function buildGeoJsonString(
   route: AnalyzedRoute,
   waypoints: Waypoint[],
 ): string {
-  const safeCoords = route.coordinates
-    .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat))
-    .map(([lng, lat, ele]) =>
-      Number.isFinite(ele)
-        ? [Number(lng.toFixed(6)), Number(lat.toFixed(6)), Number(ele.toFixed(1))]
-        : [Number(lng.toFixed(6)), Number(lat.toFixed(6))],
-    );
+  const routeCoords3D: Array<[number, number] | [number, number, number]> =
+    route.coordinates
+      .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat))
+      .map(([lng, lat, ele]) =>
+        Number.isFinite(ele)
+          ? ([lng, lat, Number(ele.toFixed(1))] as [number, number, number])
+          : ([lng, lat] as [number, number]),
+      );
 
-  const features: GeoJSON.Feature[] = [
-    {
-      type: 'Feature',
+  const routeFeatures =
+    routeCoords3D.length >= 2
+      ? [
+          {
+            type: 'Feature' as const,
+            properties: {
+              featureType: 'route',
+              routeId: route.id,
+              routeName: route.name,
+              distanceMeters: route.distanceMeters,
+              durationSeconds: route.durationSeconds,
+              ascendMeters: route.ascendMeters,
+              descendMeters: route.descendMeters,
+              smoothnessScore: route.smoothnessScore,
+              knownSurfaceFraction: route.knownSurfaceFraction,
+              profileUsed: route.profileUsed,
+            },
+            geometry: {
+              type: 'LineString' as const,
+              coordinates: routeCoords3D,
+            },
+          },
+        ]
+      : [];
+
+  const segmentFeatures = route.segments
+    .filter((seg) => seg.coordinates.length >= 2)
+    .map((seg, idx) => ({
+      type: 'Feature' as const,
       properties: {
-        kind: 'route',
-        id: route.id,
-        name: route.name,
-        profileUsed: route.profileUsed,
-        distanceMeters: Math.round(route.distanceMeters),
-        durationSeconds: Math.round(route.durationSeconds),
-        ascendMeters: Math.round(route.ascendMeters),
-        descendMeters: Math.round(route.descendMeters),
-        smoothnessScore: route.smoothnessScore,
-        trafficLightJunctions: route.trafficLightJunctions.length,
-        surfaceStats: route.surfaceStats,
-      },
-      geometry: {
-        type: 'LineString',
-        coordinates: safeCoords,
-      },
-    },
-    ...route.segments.map<GeoJSON.Feature>((seg, index) => ({
-      type: 'Feature',
-      properties: {
-        kind: 'segment',
-        index,
+        featureType: 'segment',
+        segmentIndex: idx,
+        routeId: route.id,
+        routeName: route.name,
         category: seg.category,
-        distanceMeters: Math.round(seg.distanceMeters),
-        surfaceTag: seg.surfaceTag,
-        cyclewaySurfaceTag: seg.cyclewaySurfaceTag,
-        smoothnessTag: seg.smoothnessTag,
-        highwayTag: seg.highwayTag,
+        distanceMeters: seg.distanceMeters,
+        startDistanceMeters: seg.startDistanceMeters,
+        endDistanceMeters: seg.endDistanceMeters,
+        timeSeconds: seg.timeSeconds,
+        avgGradePercent: seg.avgGradePercent,
+        isRoughSmoothness: seg.isRoughSmoothness,
+        surface: seg.surfaceTag,
+        cyclewaySurface: seg.cyclewaySurfaceTag,
+        smoothness: seg.smoothnessTag,
+        highway: seg.highwayTag,
       },
       geometry: {
-        type: 'LineString',
-        coordinates: seg.coordinates.filter(
-          ([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat),
-        ),
+        type: 'LineString' as const,
+        coordinates: seg.coordinates,
       },
-    })),
-    ...waypoints
-      .filter((w) => Number.isFinite(w.lng) && Number.isFinite(w.lat))
-      .map<GeoJSON.Feature>((w, index) => ({
-        type: 'Feature',
-        properties: {
-          kind: 'waypoint',
-          index,
-          label: w.label || `Point ${index + 1}`,
-        },
-        geometry: {
-          type: 'Point',
-          coordinates: [Number(w.lng.toFixed(6)), Number(w.lat.toFixed(6))],
-        },
-      })),
-  ];
+    }));
 
-  const fc: GeoJSON.FeatureCollection = {
-    type: 'FeatureCollection',
-    features,
+  const signalFeatures = route.trafficLightJunctions
+    .filter((s) => Number.isFinite(s.lng) && Number.isFinite(s.lat))
+    .map((s) => ({
+      type: 'Feature' as const,
+      properties: {
+        featureType: 'traffic_signal',
+        id: s.id,
+        nodeCount: s.nodeCount,
+        distanceFromStartMeters: s.distanceFromStartMeters,
+        tags: s.tags,
+      },
+      geometry: {
+        type: 'Point' as const,
+        coordinates: [s.lng, s.lat] as [number, number],
+      },
+    }));
+
+  const turnFeatures = route.turnInstructions
+    .filter((t) => Number.isFinite(t.lng) && Number.isFinite(t.lat))
+    .map((t) => ({
+      type: 'Feature' as const,
+      properties: {
+        featureType: 'turn_instruction',
+        index: t.index,
+        coordIndex: t.coordIndex,
+        maneuver: t.maneuver,
+        text: t.text,
+        distanceFromStartMeters: t.distanceFromStartMeters,
+        segmentDistanceMeters: t.segmentDistanceMeters,
+        turnAngleDeg: t.turnAngleDeg,
+        ...(t.exitNumber !== undefined ? { exitNumber: t.exitNumber } : {}),
+        surfaceCategory: t.surfaceCategory,
+      },
+      geometry: {
+        type: 'Point' as const,
+        coordinates: [t.lng, t.lat] as [number, number],
+      },
+    }));
+
+  const waypointFeatures = waypoints
+    .filter((w) => Number.isFinite(w.lng) && Number.isFinite(w.lat))
+    .map((w, idx) => ({
+      type: 'Feature' as const,
+      properties: {
+        featureType: 'waypoint',
+        index: idx,
+        role:
+          idx === 0
+            ? 'start'
+            : idx === waypoints.length - 1
+              ? 'end'
+              : 'via',
+        label: w.label || `Point ${idx + 1}`,
+      },
+      geometry: {
+        type: 'Point' as const,
+        coordinates: [w.lng, w.lat] as [number, number],
+      },
+    }));
+
+  const collection = {
+    type: 'FeatureCollection' as const,
+    metadata: {
+      creator: 'FahrrAdam (OpenStreetMap + BRouter)',
+      generatedAt: new Date().toISOString(),
+      routeId: route.id,
+      routeName: route.name,
+      distanceMeters: route.distanceMeters,
+      durationSeconds: route.durationSeconds,
+      ascendMeters: route.ascendMeters,
+      descendMeters: route.descendMeters,
+      smoothnessScore: route.smoothnessScore,
+      knownSurfaceFraction: route.knownSurfaceFraction,
+      surfaceStats: route.surfaceStats,
+      trafficLightCount: route.trafficLightJunctions.length,
+    },
+    features: [
+      ...routeFeatures,
+      ...segmentFeatures,
+      ...signalFeatures,
+      ...turnFeatures,
+      ...waypointFeatures,
+    ],
   };
 
-  return JSON.stringify(fc, null, 2);
+  return JSON.stringify(collection, null, 2);
 }
 
-export function downloadGpx(
-  route: AnalyzedRoute,
-  waypoints: Waypoint[],
-  options: ExportOptions = {},
-): void {
-  const xml = buildGpxString(route, waypoints, options);
-  const blob = new Blob([xml], { type: 'application/gpx+xml' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const slug = `fahrradam-${route.id}-${Date.now().toString(36)}.gpx`;
-  a.href = url;
-  a.download = slug;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-export function downloadGeoJson(
-  route: AnalyzedRoute,
-  waypoints: Waypoint[],
-): void {
+export function downloadGeoJson(route: AnalyzedRoute, waypoints: Waypoint[]): void {
   const json = buildGeoJsonString(route, waypoints);
-  const blob = new Blob([json], { type: 'application/geo+json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const slug = `fahrradam-${route.id}-${Date.now().toString(36)}.geojson`;
-  a.href = url;
-  a.download = slug;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const filename = buildFilename(waypoints, 'geojson');
+  triggerDownload(json, 'application/geo+json', filename);
 }

@@ -1,3 +1,4 @@
+import { haversineMeters } from '../routing/routeAnalyzer';
 import type { AnalyzedRoute, ElevationPoint, SurfaceCategory } from '../types';
 import { escapeHtml, formatDistance } from '../utils/html';
 
@@ -149,24 +150,11 @@ function ensureElevationFallbackStyles(): void {
   document.head.append(style);
 }
 
-function haversineMeters(
-  lng1: number,
-  lat1: number,
-  lng2: number,
-  lat2: number,
-): number {
-  const R = 6371000;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function normalizePoints(route: AnalyzedRoute): ElevationPoint[] {
+/**
+ * Extracts and sanitizes elevation points from an AnalyzedRoute, falling back
+ * to synthesizing cumulative distances from 3D coordinates when needed.
+ */
+export function normalizeElevationPoints(route: AnalyzedRoute): ElevationPoint[] {
   const raw = route.elevationProfile;
   if (Array.isArray(raw) && raw.length >= 2) {
     const valid: ElevationPoint[] = [];
@@ -213,9 +201,36 @@ function normalizePoints(route: AnalyzedRoute): ElevationPoint[] {
   return synthesized.length >= 2 ? synthesized : [];
 }
 
-function formatGrade(gradePercent: number): string {
+/** Formats a slope grade percentage with explicit sign and zero-tolerance clamping. */
+export function formatGrade(gradePercent: number): string {
   if (!Number.isFinite(gradePercent) || Math.abs(gradePercent) < 0.05) return '0.0%';
   return `${gradePercent > 0 ? '+' : ''}${gradePercent.toFixed(1)}%`;
+}
+
+/** Binary-searches sorted elevation points for the index nearest `targetDist`. */
+export function findNearestIndexByDistance(
+  points: readonly ElevationPoint[],
+  targetDist: number,
+): number {
+  if (points.length === 0) return -1;
+  if (points.length === 1 || !Number.isFinite(targetDist)) return 0;
+
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (points[mid].distanceMeters < targetDist) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo > 0) {
+    const prevDiff = Math.abs(points[lo - 1].distanceMeters - targetDist);
+    const curDiff = Math.abs(points[lo].distanceMeters - targetDist);
+    if (prevDiff < curDiff) return lo - 1;
+  }
+  return lo;
 }
 
 export class ElevationChart {
@@ -253,6 +268,14 @@ export class ElevationChart {
 
   private readonly onPointerUp = (): void => {
     this.isPointerDown = false;
+  };
+
+  private readonly onPointerCancel = (): void => {
+    if (this.destroyed) return;
+    this.isPointerDown = false;
+    if (document.activeElement !== this.svgEl) {
+      this.clearActiveIndex(true);
+    }
   };
 
   private readonly onPointerLeave = (): void => {
@@ -325,9 +348,14 @@ export class ElevationChart {
     if (this.destroyed) return;
     this.detachSvgListeners();
     this.activeIndex = null;
-    this.points = normalizePoints(route);
+    this.isPointerDown = false;
+    this.points = normalizeElevationPoints(route);
 
     if (this.points.length < 2) {
+      this.svgEl = null;
+      this.crosshairLine = null;
+      this.crosshairDot = null;
+      this.readoutEl = null;
       this.container.innerHTML = `<div class="elevation-chart__empty">No elevation data available for this route.</div>`;
       return;
     }
@@ -399,10 +427,9 @@ export class ElevationChart {
     const svg = this.buildSvg(maxDist);
     svgWrap.append(svg);
 
-    // Interactive readout bar
+    // Visual readout bar (keyboard screen-reader announcements are handled by SVG role="slider" aria-valuetext)
     const readout = document.createElement('div');
     readout.className = 'elevation-chart__readout';
-    readout.setAttribute('aria-live', 'polite');
     readout.textContent = 'Hover or scrub elevation profile to inspect on map';
 
     root.append(summary, svgWrap, readout);
@@ -423,8 +450,10 @@ export class ElevationChart {
       this.clearActiveIndex(false);
       return;
     }
-    const idx = this.findNearestIndexByDistance(distanceMeters);
-    this.setActiveIndex(idx, false);
+    const idx = findNearestIndexByDistance(this.points, distanceMeters);
+    if (idx >= 0) {
+      this.setActiveIndex(idx, false);
+    }
   }
 
   public destroy(): void {
@@ -437,6 +466,7 @@ export class ElevationChart {
     this.crosshairDot = null;
     this.readoutEl = null;
     this.activeIndex = null;
+    this.isPointerDown = false;
     this.container.replaceChildren();
   }
 
@@ -600,6 +630,7 @@ export class ElevationChart {
     this.svgEl.addEventListener('pointermove', this.onPointerMove);
     this.svgEl.addEventListener('pointerdown', this.onPointerDown);
     this.svgEl.addEventListener('pointerup', this.onPointerUp);
+    this.svgEl.addEventListener('pointercancel', this.onPointerCancel);
     this.svgEl.addEventListener('pointerleave', this.onPointerLeave);
     this.svgEl.addEventListener('click', this.onClick);
     this.svgEl.addEventListener('keydown', this.onKeyDown);
@@ -612,6 +643,7 @@ export class ElevationChart {
     this.svgEl.removeEventListener('pointermove', this.onPointerMove);
     this.svgEl.removeEventListener('pointerdown', this.onPointerDown);
     this.svgEl.removeEventListener('pointerup', this.onPointerUp);
+    this.svgEl.removeEventListener('pointercancel', this.onPointerCancel);
     this.svgEl.removeEventListener('pointerleave', this.onPointerLeave);
     this.svgEl.removeEventListener('click', this.onClick);
     this.svgEl.removeEventListener('keydown', this.onKeyDown);
@@ -628,32 +660,14 @@ export class ElevationChart {
     const clampedX = Math.max(PAD_LEFT, Math.min(PAD_LEFT + PLOT_W, svgX));
     const frac = (clampedX - PAD_LEFT) / PLOT_W;
     const targetDist = this.minDist + frac * this.distSpan;
-    return this.findNearestIndexByDistance(targetDist);
-  }
-
-  private findNearestIndexByDistance(targetDist: number): number {
-    let lo = 0;
-    let hi = this.points.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (this.points[mid].distanceMeters < targetDist) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    if (lo > 0) {
-      const prevDiff = Math.abs(this.points[lo - 1].distanceMeters - targetDist);
-      const curDiff = Math.abs(this.points[lo].distanceMeters - targetDist);
-      if (prevDiff < curDiff) return lo - 1;
-    }
-    return lo;
+    const idx = findNearestIndexByDistance(this.points, targetDist);
+    return idx >= 0 ? idx : null;
   }
 
   private setActiveIndex(idx: number, emit: boolean): void {
+    if (this.activeIndex === idx) return;
     const pt = this.points[idx];
     if (!pt) return;
-    const changed = this.activeIndex !== idx;
     this.activeIndex = idx;
 
     const x = this.mapX(pt.distanceMeters);
@@ -696,7 +710,7 @@ export class ElevationChart {
         `</span>`;
     }
 
-    if (emit && changed) {
+    if (emit) {
       this.callbacks.onHover(pt);
     }
   }

@@ -1,10 +1,10 @@
 import type { GeocoderResult, LngLat } from '../types';
 
 interface PhotonFeature {
-  geometry: {
-    coordinates: [number, number];
+  geometry?: {
+    coordinates?: [number, number];
   };
-  properties: {
+  properties?: {
     name?: string;
     street?: string;
     housenumber?: string;
@@ -17,7 +17,7 @@ interface PhotonFeature {
 }
 
 interface PhotonResponse {
-  features: PhotonFeature[];
+  features?: PhotonFeature[];
 }
 
 const MAX_SEARCH_CACHE = 50;
@@ -25,52 +25,12 @@ const searchCache = new Map<string, GeocoderResult[]>();
 
 function isAbortError(err: unknown): boolean {
   return (
-    (err instanceof DOMException && err.name === 'AbortError') ||
-    (err instanceof Error && err.name === 'AbortError')
+    (err instanceof DOMException || err instanceof Error) &&
+    err.name === 'AbortError'
   );
 }
 
-/**
- * Parses pasted coordinate strings in common formats:
- * - "53.5511, 9.9937"
- * - "53.5511 9.9937"
- * - "geo:53.5511,9.9937" (with optional ;u=... or ?... suffix)
- * - "@53.5511,9.9937" or Google Maps URLs containing "/@53.5511,9.9937,15z"
- */
-export function parseCoordinateQuery(query: string): LngLat | null {
-  const trimmed = query.trim();
-  if (!trimmed) return null;
-
-  let match: RegExpMatchArray | null = null;
-
-  // Google Maps style @lat,lng (standalone or embedded inside a URL)
-  const atMatch = trimmed.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)(?:[,/?#]|$)/);
-  if (atMatch) {
-    match = atMatch;
-  }
-
-  // geo:lat,lng URI
-  if (!match) {
-    const geoMatch = trimmed.match(/^geo:\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)(?:[;?#].*)?$/i);
-    if (geoMatch) {
-      match = geoMatch;
-    }
-  }
-
-  // Plain "lat, lng" or "lat lng"
-  if (!match) {
-    const plainMatch = trimmed.match(
-      /^(-?\d+(?:\.\d+)?)(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)$/,
-    );
-    if (plainMatch) {
-      match = plainMatch;
-    }
-  }
-
-  if (!match) return null;
-
-  const lat = Number(match[1]);
-  const lng = Number(match[2]);
+function validateLatLng(lat: number, lng: number): LngLat | null {
   if (
     !Number.isFinite(lat) ||
     !Number.isFinite(lng) ||
@@ -81,13 +41,77 @@ export function parseCoordinateQuery(query: string): LngLat | null {
   ) {
     return null;
   }
-
   return { lng, lat };
 }
 
-function formatPhotonFeature(f: PhotonFeature): GeocoderResult | null {
+/**
+ * Parses pasted coordinate strings in common formats:
+ * - "53.5511, 9.9937" or "53.5511 9.9937"
+ * - "53.5511° N, 9.9937° E" or "53.5511N 9.9937E" (handles S/W negatives)
+ * - "geo:53.5511,9.9937" (with optional ;u=... or ?... suffix)
+ * - "@53.5511,9.9937" or Google Maps URLs containing "/@53.5511,9.9937,15z"
+ * - OpenStreetMap "#map=15/53.5511/9.9937" URLs
+ */
+export function parseCoordinateQuery(query: string): LngLat | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+
+  // OpenStreetMap #map=zoom/lat/lng URL
+  const osmMatch = trimmed.match(
+    /#map=\d+(?:\.\d+)?\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)(?:[/?&#]|$)/i,
+  );
+  if (osmMatch) {
+    return validateLatLng(Number(osmMatch[1]), Number(osmMatch[2]));
+  }
+
+  // Google Maps style @lat,lng (standalone or embedded inside a URL)
+  const atMatch = trimmed.match(
+    /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)(?:[,/?#]|$)/,
+  );
+  if (atMatch) {
+    return validateLatLng(Number(atMatch[1]), Number(atMatch[2]));
+  }
+
+  // geo:lat,lng URI
+  const geoMatch = trimmed.match(
+    /^geo:\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)(?:[;?#].*)?$/i,
+  );
+  if (geoMatch) {
+    return validateLatLng(Number(geoMatch[1]), Number(geoMatch[2]));
+  }
+
+  // Cardinal-degree decimals: "53.5511° N, 9.9937° E" or "53.5511N 9.9937W"
+  const cardinalMatch = trimmed.match(
+    /^(\d+(?:\.\d+)?)\s*°?\s*([NS])(?:\s*,\s*|\s+)(\d+(?:\.\d+)?)\s*°?\s*([EW])$/i,
+  );
+  if (cardinalMatch) {
+    const rawLat = Number(cardinalMatch[1]);
+    const rawLng = Number(cardinalMatch[3]);
+    const lat = cardinalMatch[2].toUpperCase() === 'S' ? -rawLat : rawLat;
+    const lng = cardinalMatch[4].toUpperCase() === 'W' ? -rawLng : rawLng;
+    return validateLatLng(lat, lng);
+  }
+
+  // Plain "lat, lng" or "lat lng"
+  const plainMatch = trimmed.match(
+    /^(-?\d+(?:\.\d+)?)(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)$/,
+  );
+  if (plainMatch) {
+    return validateLatLng(Number(plainMatch[1]), Number(plainMatch[2]));
+  }
+
+  return null;
+}
+
+function formatPhotonFeature(f: PhotonFeature | null | undefined): GeocoderResult | null {
+  if (!f || typeof f !== 'object') return null;
   const coords = f.geometry?.coordinates;
-  if (!coords || !Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) {
+  if (
+    !Array.isArray(coords) ||
+    coords.length < 2 ||
+    !Number.isFinite(coords[0]) ||
+    !Number.isFinite(coords[1])
+  ) {
     return null;
   }
 
@@ -192,7 +216,7 @@ export async function searchPlaces(
   if (!res.ok) return [];
 
   const data = (await res.json()) as PhotonResponse;
-  const formatted = (data.features ?? [])
+  const formatted = (Array.isArray(data.features) ? data.features : [])
     .map(formatPhotonFeature)
     .filter((item): item is GeocoderResult => item !== null);
   const deduped = deduplicateResults(formatted).slice(0, 6);
@@ -226,7 +250,7 @@ export async function reverseGeocode(
     );
     if (!res.ok) return fallback;
     const data = (await res.json()) as PhotonResponse;
-    const first = data.features?.[0];
+    const first = Array.isArray(data.features) ? data.features[0] : undefined;
     if (!first) return fallback;
     const formatted = formatPhotonFeature(first);
     if (!formatted) return fallback;

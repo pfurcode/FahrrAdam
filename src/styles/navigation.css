@@ -1,0 +1,1099 @@
+/* FahrrAdam — Turn-by-Turn Navigation HUD & Rider Puck (Modern Web Guidance) */
+
+:root {
+  /* Navigation HUD raw light/dark tokens (all >= WCAG AA contrast) */
+  --nav-card-bg-light: #0d5c56;
+  --nav-card-bg-dark: #094843;
+  --nav-card-arrived-bg-light: #047857;
+  --nav-card-arrived-bg-dark: #065f46;
+  --nav-then-bg-light: #08403b;
+  --nav-then-bg-dark: #062f2c;
+  --nav-card-text: #ffffff;
+  --nav-card-muted: rgba(255, 255, 255, 0.84);
+  --nav-card-pill-bg: rgba(255, 255, 255, 0.16);
+  --nav-card-pill-hover: rgba(255, 255, 255, 0.26);
+  --nav-card-border: rgba(255, 255, 255, 0.22);
+
+  --nav-danger-bg-light: #b91c1c;
+  --nav-danger-bg-dark: #dc2626;
+  --nav-danger-hover-light: #991b1b;
+  --nav-danger-hover-dark: #b91c1c;
+  --nav-danger-text: #ffffff;
+
+  --nav-offroute-bg-light: #991b1b;
+  --nav-offroute-bg-dark: #7f1d1d;
+
+  --nav-cta-bg-light: #047857;
+  --nav-cta-bg-dark: #10b981;
+  --nav-cta-hover-light: #065f46;
+  --nav-cta-hover-dark: #34d399;
+  --nav-cta-text-light: #ffffff;
+  --nav-cta-text-dark: #03221a;
+
+  --nav-dock-shadow-light: 0 10px 30px rgba(8, 25, 30, 0.2);
+  --nav-dock-shadow-dark: 0 12px 34px rgba(0, 0, 0, 0.48);
+
+  --nav-progress-track-light: #d7e2e6;
+  --nav-progress-track-dark: #283840;
+
+  /* Fallbacks for browsers without light-dark() */
+  --nav-card-bg: var(--nav-card-bg-light);
+  --nav-card-arrived-bg: var(--nav-card-arrived-bg-light);
+  --nav-then-bg: var(--nav-then-bg-light);
+  --nav-danger-bg: var(--nav-danger-bg-light);
+  --nav-danger-hover: var(--nav-danger-hover-light);
+  --nav-offroute-bg: var(--nav-offroute-bg-light);
+  --nav-cta-bg: var(--nav-cta-bg-light);
+  --nav-cta-hover: var(--nav-cta-hover-light);
+  --nav-cta-text: var(--nav-cta-text-light);
+  --nav-dock-shadow: var(--nav-dock-shadow-light);
+  --nav-progress-track: var(--nav-progress-track-light);
+
+  @media (prefers-color-scheme: dark) {
+    --nav-card-bg: var(--nav-card-bg-dark);
+    --nav-card-arrived-bg: var(--nav-card-arrived-bg-dark);
+    --nav-then-bg: var(--nav-then-bg-dark);
+    --nav-danger-bg: var(--nav-danger-bg-dark);
+    --nav-danger-hover: var(--nav-danger-hover-dark);
+    --nav-offroute-bg: var(--nav-offroute-bg-dark);
+    --nav-cta-bg: var(--nav-cta-bg-dark);
+    --nav-cta-hover: var(--nav-cta-hover-dark);
+    --nav-cta-text: var(--nav-cta-text-dark);
+    --nav-dock-shadow: var(--nav-dock-shadow-dark);
+    --nav-progress-track: var(--nav-progress-track-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --nav-card-bg: light-dark(var(--nav-card-bg-light), var(--nav-card-bg-dark));
+    --nav-card-arrived-bg: light-dark(
+      var(--nav-card-arrived-bg-light),
+      var(--nav-card-arrived-bg-dark)
+    );
+    --nav-then-bg: light-dark(var(--nav-then-bg-light), var(--nav-then-bg-dark));
+    --nav-danger-bg: light-dark(var(--nav-danger-bg-light), var(--nav-danger-bg-dark));
+    --nav-danger-hover: light-dark(
+      var(--nav-danger-hover-light),
+      var(--nav-danger-hover-dark)
+    );
+    --nav-offroute-bg: light-dark(
+      var(--nav-offroute-bg-light),
+      var(--nav-offroute-bg-dark)
+    );
+    --nav-cta-bg: light-dark(var(--nav-cta-bg-light), var(--nav-cta-bg-dark));
+    --nav-cta-hover: light-dark(var(--nav-cta-hover-light), var(--nav-cta-hover-dark));
+    --nav-cta-text: light-dark(var(--nav-cta-text-light), var(--nav-cta-text-dark));
+    --nav-progress-track: light-dark(
+      var(--nav-progress-track-light),
+      var(--nav-progress-track-dark)
+    );
+  }
+}
+
+/* Primary "Navigate" CTA button variant (ResultsPanel & floating map controls) */
+.btn--nav {
+  background: var(--nav-cta-bg);
+  border-color: var(--nav-cta-bg);
+  color: var(--nav-cta-text);
+  font-weight: 700;
+  box-shadow: 0 3px 12px rgba(4, 120, 87, 0.28);
+}
+
+.btn--nav:hover {
+  background: var(--nav-cta-hover);
+  border-color: var(--nav-cta-hover);
+  color: var(--nav-cta-text);
+}
+
+.btn--nav:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Fullscreen Navigation Mode Shell */
+.app-shell.is-navigating {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+
+.app-shell.is-navigating .sidebar,
+.app-shell.is-navigating .map-floating-top,
+.app-shell.is-navigating .map-hint-toast {
+  display: none;
+}
+
+.app-shell.is-navigating .map-stage {
+  grid-area: 1 / 1;
+  inline-size: 100dvw;
+  block-size: 100dvh;
+}
+
+/* HUD Root Overlay (pointer-events pass through to map between cards) */
+.nav-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-block-start: max(0.75rem, env(safe-area-inset-top, 0px));
+  padding-block-end: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  padding-inline-start: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-inline-end: max(0.75rem, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+  container: nav-hud / inline-size;
+}
+
+.nav-hud[hidden],
+.nav-hud [hidden] {
+  display: none;
+}
+
+/* Top Maneuver Stack */
+.nav-top-stack {
+  inline-size: min(100%, 34rem);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  pointer-events: none;
+}
+
+.nav-maneuver-card,
+.nav-then-bar,
+.nav-alert-pill,
+.nav-offroute-banner,
+.nav-gps-banner {
+  pointer-events: auto;
+}
+
+.nav-maneuver-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.78rem 0.85rem;
+  border-radius: 1rem;
+  background: var(--nav-card-bg);
+  color: var(--nav-card-text);
+  border: 1px solid var(--nav-card-border);
+  box-shadow: var(--nav-dock-shadow);
+  transition: background-color 180ms ease;
+}
+
+.nav-maneuver-card.is-arrived {
+  background: var(--nav-card-arrived-bg);
+}
+
+.nav-maneuver-icon {
+  inline-size: 3.1rem;
+  block-size: 3.1rem;
+  display: grid;
+  place-items: center;
+  border-radius: 0.75rem;
+  background: var(--nav-card-pill-bg);
+  color: var(--nav-card-text);
+  flex-shrink: 0;
+}
+
+.nav-maneuver-icon svg {
+  inline-size: 2.35rem;
+  block-size: 2.35rem;
+  display: block;
+}
+
+.nav-maneuver-main {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+}
+
+.nav-maneuver-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.nav-distance {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.2rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.nav-distance-val {
+  font-size: clamp(1.5rem, 4.5cqi, 2.05rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.nav-distance-unit {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--nav-card-muted);
+}
+
+.nav-surface-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: var(--nav-card-pill-bg);
+  color: var(--nav-card-text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.nav-surface-dot {
+  inline-size: 0.52rem;
+  block-size: 0.52rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.7);
+}
+
+.nav-maneuver-text {
+  margin: 0;
+  font-size: clamp(1rem, 3.2cqi, 1.2rem);
+  font-weight: 750;
+  line-height: 1.25;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+.nav-step-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  flex-shrink: 0;
+}
+
+.nav-step-btn {
+  display: grid;
+  place-items: center;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: 0.2rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--nav-card-border);
+  background: var(--nav-card-pill-bg);
+  color: var(--nav-card-text);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.nav-step-btn:hover:not(:disabled) {
+  background: var(--nav-card-pill-hover);
+}
+
+.nav-step-btn:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.nav-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Secondary "Then" Bar */
+.nav-then-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  padding: 0.42rem 0.8rem;
+  border-radius: 0.75rem;
+  background: var(--nav-then-bg);
+  color: var(--nav-card-text);
+  border: 1px solid var(--nav-card-border);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.nav-then-icon {
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.nav-then-icon svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  display: block;
+}
+
+.nav-then-text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.nav-then-dist {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--nav-card-muted);
+  white-space: nowrap;
+}
+
+/* Smoothness & Traffic Signal Alert Strip */
+.nav-alert-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  pointer-events: none;
+}
+
+.nav-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.36rem 0.72rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+}
+
+.nav-alert-pill--bad {
+  background: var(--status-bad-bg);
+  color: var(--status-bad-text);
+  border-color: var(--status-bad-text);
+}
+
+.nav-alert-pill--warn {
+  background: var(--status-warn-bg);
+  color: var(--status-warn-text);
+  border-color: var(--status-warn-text);
+}
+
+.nav-alert-pill--signal {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-color);
+}
+
+/* Off-Route & GPS Status Banners */
+.nav-offroute-banner,
+.nav-gps-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 0.8rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+}
+
+.nav-offroute-banner {
+  background: var(--nav-offroute-bg);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.nav-gps-banner {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1.5px solid var(--border-color);
+  backdrop-filter: blur(10px);
+}
+
+.nav-gps-banner.is-error {
+  background: var(--status-bad-bg);
+  color: var(--status-bad-text);
+  border-color: var(--status-bad-text);
+}
+
+.nav-offroute-text,
+.nav-gps-text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.nav-alert-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2rem;
+  padding: 0.28rem 0.72rem;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 750;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.nav-alert-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.nav-gps-banner.is-error .nav-alert-action-btn {
+  background: var(--status-bad-text);
+  border-color: var(--status-bad-text);
+  color: var(--bg-surface);
+}
+
+.nav-alert-action-btn:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.nav-offroute-banner .nav-alert-action-btn:focus-visible {
+  outline-color: #ffffff;
+}
+
+.nav-alert-action-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+/* Middle Band & Floating Side Action Column */
+.nav-middle-band {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding-block: 0.6rem;
+  pointer-events: none;
+}
+
+.nav-side-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.45rem;
+  pointer-events: none;
+}
+
+.nav-side-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-block-size: 2.5rem;
+  min-inline-size: 2.5rem;
+  padding: 0.42rem 0.78rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.18);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.nav-side-btn--icon {
+  padding: 0.42rem;
+}
+
+.nav-side-btn:hover {
+  border-color: var(--brand);
+}
+
+.nav-side-btn[aria-pressed='true'] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-text);
+}
+
+.nav-side-btn:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.nav-recenter-btn {
+  background: var(--nav-card-bg);
+  border-color: var(--nav-card-border);
+  color: var(--nav-card-text);
+}
+
+.nav-recenter-btn:hover {
+  background: var(--nav-then-bg);
+  border-color: var(--nav-card-text);
+}
+
+/* Bottom Control Dock */
+.nav-bottom-dock {
+  inline-size: min(100%, 40rem);
+  margin-inline: auto;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.72rem 0.85rem;
+  border-radius: 1.05rem;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--nav-dock-shadow);
+}
+
+/* Native <progress> Styling (Modern Web Guidance — separate WebKit/Firefox rules) */
+progress.nav-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  display: block;
+  inline-size: 100%;
+  block-size: 0.42rem;
+  --nav-progress-radius: 999px;
+  border-radius: var(--nav-progress-radius);
+  background: var(--nav-progress-track);
+}
+
+progress.nav-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.nav-progress::-webkit-progress-value {
+  background: var(--brand);
+  border-radius: var(--nav-progress-radius);
+  transition: inline-size 180ms ease;
+}
+
+progress.nav-progress::-moz-progress-bar {
+  background: var(--brand);
+  border-radius: var(--nav-progress-radius);
+  transition: inline-size 180ms ease;
+}
+
+@media (forced-colors: active) {
+  progress.nav-progress {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* Telemetry Row */
+.nav-telemetry {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-telemetry-primary,
+.nav-telemetry-secondary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.38rem;
+}
+
+.nav-telemetry-time {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.nav-telemetry-eta,
+.nav-telemetry-dist,
+.nav-telemetry-speed {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.nav-telemetry-dist {
+  color: var(--text-primary);
+}
+
+.nav-telemetry-sep {
+  color: var(--text-secondary);
+  opacity: 0.65;
+}
+
+.nav-wakelock {
+  font-size: 0.82rem;
+  line-height: 1;
+}
+
+/* Action & Mode Bar */
+.nav-dock-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+}
+
+.nav-mode-switch {
+  display: inline-flex;
+  padding: 0.16rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  gap: 0.15rem;
+}
+
+.nav-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2rem;
+  padding: 0.26rem 0.62rem;
+  border-radius: 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nav-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.nav-mode-btn[aria-pressed='true'] {
+  background: var(--brand);
+  color: var(--brand-text);
+}
+
+.nav-mode-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.nav-sim-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.nav-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.25rem;
+  padding: 0.3rem 0.68rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.nav-dock-btn--icon {
+  min-inline-size: 2.25rem;
+  padding: 0.3rem;
+}
+
+.nav-dock-btn--speed {
+  min-inline-size: 2.55rem;
+}
+
+.nav-dock-btn:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.nav-dock-btn[aria-pressed='true'],
+.nav-dock-btn[aria-expanded='true'] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.nav-dock-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.nav-steps-btn {
+  margin-inline-start: auto;
+}
+
+.nav-end-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.25rem;
+  min-inline-size: 3.8rem;
+  padding: 0.32rem 0.9rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--nav-danger-bg);
+  background: var(--nav-danger-bg);
+  color: var(--nav-danger-text);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.nav-end-btn:hover {
+  background: var(--nav-danger-hover);
+  border-color: var(--nav-danger-hover);
+}
+
+.nav-end-btn:focus-visible {
+  outline: 3px solid var(--nav-danger-bg);
+  outline-offset: 2px;
+}
+
+/* Expandable Steps Drawer */
+.nav-steps-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding-block-end: 0.45rem;
+  border-block-end: 1px solid var(--border-color);
+  max-block-size: min(42dvh, 18rem);
+}
+
+.nav-steps-drawer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.nav-steps-drawer__title {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.nav-steps-drawer__close {
+  display: grid;
+  place-items: center;
+  min-inline-size: 1.9rem;
+  min-block-size: 1.9rem;
+  padding: 0.2rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.nav-steps-drawer__close:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.nav-steps-drawer__close:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.nav-steps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  scrollbar-width: thin;
+}
+
+@supports not (scrollbar-color: auto) {
+  .nav-steps-list {
+    scrollbar-width: auto;
+  }
+  .nav-steps-list::-webkit-scrollbar {
+    width: 8px;
+  }
+  .nav-steps-list::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  .nav-steps-list::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+.nav-step-row {
+  margin: 0;
+  padding: 0;
+}
+
+.nav-step-item {
+  inline-size: 100%;
+  display: grid;
+  grid-template-columns: 1.65rem 1fr;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.42rem 0.55rem;
+  border-radius: 0.55rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.82rem;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.nav-step-item:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+
+.nav-step-item:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.nav-step-item.is-past {
+  opacity: 0.52;
+}
+
+.nav-step-item.is-current {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  font-weight: 700;
+}
+
+.nav-step-item__icon {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  display: grid;
+  place-items: center;
+  color: var(--brand);
+  flex-shrink: 0;
+}
+
+.nav-step-item__icon svg {
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  display: block;
+}
+
+.nav-step-item__body {
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.nav-step-item__text {
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+  line-height: 1.3;
+}
+
+.nav-step-item__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Container Queries for Compact Widths (down to 320px) */
+@container nav-hud (max-width: 440px) {
+  .nav-maneuver-card {
+    gap: 0.55rem;
+    padding: 0.65rem 0.68rem;
+  }
+
+  .nav-maneuver-icon {
+    inline-size: 2.65rem;
+    block-size: 2.65rem;
+  }
+
+  .nav-maneuver-icon svg {
+    inline-size: 2rem;
+    block-size: 2rem;
+  }
+
+  .nav-bottom-dock {
+    padding: 0.62rem 0.68rem;
+    gap: 0.45rem;
+  }
+
+  .nav-steps-btn {
+    margin-inline-start: 0;
+  }
+
+  .nav-end-btn {
+    margin-inline-start: auto;
+  }
+}
+
+@container nav-hud (max-width: 350px) {
+  .nav-maneuver-card {
+    padding: 0.55rem 0.55rem;
+    gap: 0.42rem;
+  }
+
+  .nav-maneuver-icon {
+    inline-size: 2.3rem;
+    block-size: 2.3rem;
+  }
+
+  .nav-maneuver-icon svg {
+    inline-size: 1.75rem;
+    block-size: 1.75rem;
+  }
+
+  .nav-mode-btn {
+    padding-inline: 0.48rem;
+    font-size: 0.74rem;
+  }
+
+  .nav-dock-btn,
+  .nav-end-btn {
+    padding-inline: 0.55rem;
+    font-size: 0.76rem;
+  }
+}
+
+/* MapLibre Rider Chevron Puck Marker */
+.nav-rider-puck {
+  position: relative;
+  inline-size: 38px;
+  block-size: 38px;
+  border-radius: 50%;
+  background: #0f766e;
+  color: #ffffff;
+  border: 3px solid #ffffff;
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.36),
+    0 0 0 1px rgba(15, 118, 110, 0.35);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  user-select: none;
+}
+
+.nav-rider-puck::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  background: rgba(15, 118, 110, 0.28);
+  z-index: -1;
+  animation: nav-puck-pulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.nav-rider-puck svg {
+  inline-size: 20px;
+  block-size: 20px;
+  display: block;
+}
+
+.nav-rider-puck.is-off-route {
+  background: #d97706;
+  box-shadow:
+    0 4px 14px rgba(185, 28, 28, 0.42),
+    0 0 0 1px rgba(217, 119, 6, 0.5);
+}
+
+.nav-rider-puck.is-off-route::before {
+  background: rgba(239, 68, 68, 0.34);
+}
+
+@keyframes nav-puck-pulse {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.85;
+  }
+  70% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+/* 44x44px Handlebar Touch Targets on Coarse Pointer Devices */
+@media (pointer: coarse) {
+  .nav-step-btn,
+  .nav-side-btn,
+  .nav-mode-btn,
+  .nav-dock-btn,
+  .nav-end-btn,
+  .nav-alert-action-btn,
+  .nav-steps-drawer__close,
+  .nav-step-item,
+  .btn--nav {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}
+
+/* Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  .nav-rider-puck::before {
+    animation: none;
+    transform: scale(1.1);
+    opacity: 0.45;
+  }
+
+  .nav-maneuver-card,
+  .nav-step-btn,
+  .nav-alert-action-btn,
+  .nav-side-btn,
+  .nav-mode-btn,
+  .nav-dock-btn,
+  .nav-end-btn,
+  .nav-step-item {
+    transition: none !important;
+  }
+
+  progress.nav-progress::-webkit-progress-value {
+    transition: none;
+  }
+
+  progress.nav-progress::-moz-progress-bar {
+    transition: none;
+  }
+}

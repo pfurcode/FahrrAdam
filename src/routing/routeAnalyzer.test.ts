@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { TurnManeuver } from '../types';
 import {
   analyzeBRouterGeoJson,
   classifySegmentSurface,
@@ -139,7 +140,7 @@ describe('analyzeBRouterGeoJson', () => {
     ).toThrow();
   });
 
-  it('populates elevation, turn instructions, segment distances, signals, and knownSurfaceFraction', () => {
+  it('populates elevation, turn instructions, cumDist-aligned segment distances, signals, and knownSurfaceFraction', () => {
     const coords: [number, number, number][] = [
       [9.99, 53.55, 10],
       [9.992, 53.55, 14],
@@ -158,8 +159,8 @@ describe('analyzeBRouterGeoJson', () => {
             'total-time': '130',
             'filtered ascend': '8',
             voicehints: [
-              [2, 4, 0, 260, -90],
-              [3, 6, 0, 220, 90],
+              [2, 2, 0, 260, -90],
+              [3, 5, 0, 220, 90],
             ],
             messages: [
               MSG_HEADER,
@@ -208,7 +209,7 @@ describe('analyzeBRouterGeoJson', () => {
     expect(route.descendMeters).toBeGreaterThan(0);
     expect(Number.isFinite(route.descendMeters)).toBe(true);
 
-    expect(route.elevationProfile.length).toBeGreaterThanOrEqual(2);
+    expect(route.elevationProfile.length).toBe(coords.length);
     for (const pt of route.elevationProfile) {
       expect(Number.isFinite(pt.distanceMeters)).toBe(true);
       expect(Number.isFinite(pt.elevationMeters)).toBe(true);
@@ -224,30 +225,161 @@ describe('analyzeBRouterGeoJson', () => {
 
     expect(route.knownSurfaceFraction).toBeCloseTo(1, 2);
 
+    // Unified cumDist alignment between segments and elevationProfile
     expect(route.segments).toHaveLength(3);
-    expect(route.segments[0].startDistanceMeters).toBe(0);
-    expect(route.segments[0].endDistanceMeters).toBe(260);
-    expect(route.segments[1].startDistanceMeters).toBe(260);
-    expect(route.segments[1].endDistanceMeters).toBe(480);
-    expect(route.segments[2].startDistanceMeters).toBe(480);
-    expect(route.segments[2].endDistanceMeters).toBe(650);
+    expect(route.segments[0].startDistanceMeters).toBeCloseTo(
+      route.elevationProfile[0].distanceMeters,
+      1,
+    );
+    expect(route.segments[0].endDistanceMeters).toBeCloseTo(
+      route.elevationProfile[2].distanceMeters,
+      1,
+    );
+    expect(route.segments[1].startDistanceMeters).toBeCloseTo(
+      route.segments[0].endDistanceMeters,
+      1,
+    );
+    expect(route.segments[1].endDistanceMeters).toBeCloseTo(
+      route.elevationProfile[3].distanceMeters,
+      1,
+    );
+    expect(route.segments[2].startDistanceMeters).toBeCloseTo(
+      route.segments[1].endDistanceMeters,
+      1,
+    );
+    expect(route.segments[2].endDistanceMeters).toBeCloseTo(
+      route.elevationProfile[4].distanceMeters,
+      1,
+    );
 
     expect(route.trafficLightJunctions).toHaveLength(1);
     expect(Number.isFinite(route.trafficLightJunctions[0].distanceFromStartMeters)).toBe(
       true,
     );
     expect(route.trafficLightJunctions[0].distanceFromStartMeters).toBeGreaterThan(0);
-    expect(route.trafficLightJunctions[0].distanceFromStartMeters).toBeLessThanOrEqual(
-      650,
-    );
 
     expect(route.turnInstructions.length).toBeGreaterThanOrEqual(2);
-    for (const turn of route.turnInstructions) {
-      expect(turn.text.length).toBeGreaterThan(0);
-      expect(Number.isFinite(turn.distanceFromStartMeters)).toBe(true);
-      expect(Number.isFinite(turn.lng)).toBe(true);
-      expect(Number.isFinite(turn.lat)).toBe(true);
-    }
+    expect(route.turnInstructions[0].maneuver).toBe('turn-left');
+    expect(route.turnInstructions[1].maneuver).toBe('turn-right');
+  });
+
+  it('decodes all upstream BRouter VoiceHint.java command codes accurately (no left/right inversion)', () => {
+    const cases: Array<{ cmd: number; exit: number; angle: number; expected: TurnManeuver }> = [
+      { cmd: 1, exit: 0, angle: 30, expected: 'continue' },
+      { cmd: 2, exit: 0, angle: -90, expected: 'turn-left' },
+      { cmd: 3, exit: 0, angle: -35, expected: 'slight-left' },
+      { cmd: 4, exit: 0, angle: -135, expected: 'sharp-left' },
+      { cmd: 5, exit: 0, angle: 87, expected: 'turn-right' },
+      { cmd: 6, exit: 0, angle: 40, expected: 'slight-right' },
+      { cmd: 7, exit: 0, angle: 135, expected: 'sharp-right' },
+      { cmd: 8, exit: 0, angle: -15, expected: 'keep-left' },
+      { cmd: 9, exit: 0, angle: 15, expected: 'keep-right' },
+      { cmd: 10, exit: 0, angle: -175, expected: 'u-turn' },
+      { cmd: 11, exit: 0, angle: 175, expected: 'u-turn' },
+      { cmd: 13, exit: 2, angle: 90, expected: 'roundabout' },
+      { cmd: 14, exit: 3, angle: -90, expected: 'roundabout' },
+      { cmd: 15, exit: 0, angle: 180, expected: 'u-turn' },
+      { cmd: 17, exit: 0, angle: -25, expected: 'keep-left' },
+      { cmd: 18, exit: 0, angle: 25, expected: 'keep-right' },
+      { cmd: 100, exit: 0, angle: 0, expected: 'arrive' },
+    ];
+
+    const coords: [number, number, number][] = Array.from(
+      { length: cases.length + 2 },
+      (_, i) => [9.95 + i * 0.001, 53.55, 10],
+    );
+
+    const voicehints = cases.map((c, idx) => [idx + 1, c.cmd, c.exit, 100, c.angle]);
+
+    const geojson: BRouterGeoJson = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {
+            'track-length': String((coords.length - 1) * 66),
+            'total-time': '300',
+            'filtered ascend': '0',
+            voicehints,
+            messages: [
+              MSG_HEADER,
+              makeMsgRow({
+                lng: coords[coords.length - 1][0],
+                lat: coords[coords.length - 1][1],
+                dist: (coords.length - 1) * 66,
+                wayTags: 'highway=cycleway surface=asphalt',
+                time: 300,
+              }),
+            ],
+          },
+          geometry: { type: 'LineString', coordinates: coords },
+        },
+      ],
+    };
+
+    const route = analyzeBRouterGeoJson(geojson, 'smooth', 'VoiceHints Test', 'custom_vh');
+    expect(route.turnInstructions).toHaveLength(cases.length);
+
+    cases.forEach((c, idx) => {
+      const cue = route.turnInstructions[idx];
+      expect(cue.maneuver).toBe(c.expected);
+      if (c.cmd === 5) {
+        expect(cue.text.toLowerCase()).toContain('right');
+        expect(cue.text.toLowerCase()).not.toContain('left');
+      }
+      if (c.cmd === 13 || c.cmd === 14) {
+        expect(cue.exitNumber).toBe(c.exit);
+        expect(cue.text).toContain(String(c.exit));
+      }
+    });
+  });
+
+  it('prunes noisy straight continues (cmd=1, angle<20°, same surface) and recomputes segmentDistanceMeters', () => {
+    const coords: [number, number, number][] = [
+      [9.99, 53.55, 10],
+      [9.992, 53.55, 10],
+      [9.994, 53.55, 10],
+      [9.996, 53.55, 10],
+      [9.996, 53.552, 10],
+    ];
+
+    const geojson: BRouterGeoJson = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {
+            'track-length': '620',
+            'total-time': '120',
+            'filtered ascend': '0',
+            voicehints: [
+              [1, 1, 0, 130, 5], // noisy straight continue on same asphalt surface -> pruned
+              [2, 1, 0, 130, -8], // noisy straight continue -> pruned
+              [3, 5, 0, 220, 88], // genuine right turn -> kept
+            ],
+            messages: [
+              MSG_HEADER,
+              makeMsgRow({
+                lng: 9.996,
+                lat: 53.552,
+                dist: 620,
+                wayTags: 'highway=cycleway surface=asphalt',
+                time: 120,
+              }),
+            ],
+          },
+          geometry: { type: 'LineString', coordinates: coords },
+        },
+      ],
+    };
+
+    const route = analyzeBRouterGeoJson(geojson, 'smooth', 'Pruned Cues', 'custom_p');
+    const nonArriveCues = route.turnInstructions.filter((t) => t.maneuver !== 'arrive');
+    expect(nonArriveCues).toHaveLength(1);
+    expect(nonArriveCues[0].maneuver).toBe('turn-right');
+    expect(nonArriveCues[0].coordIndex).toBe(3);
+    // Recomputed segmentDistanceMeters reflects distance from previous kept cue / start or to end
+    expect(nonArriveCues[0].segmentDistanceMeters).toBeGreaterThan(150);
   });
 
   it('aligns segments spanning >250 geometry points without dropping the tail or drawing spider-web lines', () => {
@@ -306,6 +438,79 @@ describe('analyzeBRouterGeoJson', () => {
     expect(seg1End[0]).toBeCloseTo(endPt[0], 5);
     expect(seg1End[1]).toBeCloseTo(endPt[1], 5);
     expect(route.segments[1].coordinates.length).toBe(60);
+  });
+
+  it('clamps avgGradePercent to [-35, 35], flags isRoughSmoothness, skips zero-length segments, and propagates trailing vertex category', () => {
+    const coords: [number, number, number][] = [
+      [9.99, 53.55, 10],
+      [9.99015, 53.55, 60], // +50 m over ~10 m -> extreme uphill clamped to +35%
+      [9.9903, 53.55, 0], // -60 m over ~10 m -> extreme downhill clamped to -35%
+      [9.9905, 53.55, 0], // trailing vertex after last message
+    ];
+
+    const geojson: BRouterGeoJson = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {
+            'track-length': '33',
+            'total-time': '15',
+            'filtered ascend': '50',
+            messages: [
+              MSG_HEADER,
+              makeMsgRow({
+                lng: 9.99,
+                lat: 53.55,
+                ele: 10,
+                dist: 0,
+                wayTags: 'highway=residential surface=asphalt',
+                time: 0,
+              }),
+              makeMsgRow({
+                lng: 9.99015,
+                lat: 53.55,
+                ele: 60,
+                dist: 10,
+                wayTags: 'highway=residential surface=asphalt smoothness=bad',
+                time: 5,
+              }),
+              makeMsgRow({
+                lng: 9.9903,
+                lat: 53.55,
+                ele: 0,
+                dist: 10,
+                wayTags: 'highway=cycleway surface=asphalt smoothness=good',
+                time: 10,
+              }),
+            ],
+          },
+          geometry: { type: 'LineString', coordinates: coords },
+        },
+      ],
+    };
+
+    const route = analyzeBRouterGeoJson(geojson, 'smooth', 'Grades & Tail', 'custom_g');
+
+    // Zero-length synthetic segment skipped
+    expect(route.segments.every((s) => s.coordinates.length >= 2)).toBe(true);
+    const roughSeg = route.segments.find((s) => s.smoothnessTag === 'bad');
+    const smoothSeg = route.segments.find((s) => s.smoothnessTag === 'good');
+
+    expect(roughSeg).toBeDefined();
+    expect(roughSeg?.isRoughSmoothness).toBe(true);
+    expect(roughSeg?.avgGradePercent).toBeLessThanOrEqual(35);
+    expect(roughSeg?.avgGradePercent).toBeGreaterThanOrEqual(-35);
+
+    expect(smoothSeg).toBeDefined();
+    expect(smoothSeg?.isRoughSmoothness).toBe(false);
+    expect(smoothSeg?.avgGradePercent).toBeGreaterThanOrEqual(-35);
+    expect(smoothSeg?.avgGradePercent).toBeLessThanOrEqual(35);
+
+    // Trailing vertex inherits last known category ('smooth') rather than staying 'unknown'
+    expect(route.elevationProfile[route.elevationProfile.length - 1].category).toBe(
+      'smooth',
+    );
   });
 
   it('handles missing message header columns and non-numeric properties without NaN', () => {

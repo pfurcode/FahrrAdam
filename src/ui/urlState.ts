@@ -19,6 +19,11 @@ function isValidCoordinate(lat: number, lng: number): boolean {
   );
 }
 
+function sanitizeNumberPct(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
 function clampPct(value: string | null, fallback: number): number {
   if (value === null || value.trim() === '') return fallback;
   const n = Number(value);
@@ -58,8 +63,17 @@ export function encodeStateToUrl(
     );
   }
 
-  url.searchParams.set('cobble', String(Math.max(0, Math.min(100, Math.round(prefs.cobblestoneAversion)))));
-  url.searchParams.set('lights', String(Math.max(0, Math.min(100, Math.round(prefs.trafficLightAversion)))));
+  const cobble = sanitizeNumberPct(
+    prefs.cobblestoneAversion,
+    DEFAULT_PREFS.cobblestoneAversion,
+  );
+  const lights = sanitizeNumberPct(
+    prefs.trafficLightAversion,
+    DEFAULT_PREFS.trafficLightAversion,
+  );
+
+  url.searchParams.set('cobble', String(cobble));
+  url.searchParams.set('lights', String(lights));
   url.searchParams.set('pavers', prefs.avoidPavingStones ? '1' : '0');
   url.searchParams.set('quiet', prefs.preferQuietStreets ? '1' : '0');
   url.searchParams.set('steps', prefs.allowSteps ? '1' : '0');
