@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { RoutingPrefs } from '../types';
 import {
+  buildBikeProfile,
   buildFahrrAdamProfile,
+  buildPedestrianProfile,
   computeProfileWeights,
   DEFAULT_PREFS,
   prefsCacheKey,
+  sanitizePrefs,
 } from './profileBuilder';
 
 describe('profileBuilder', () => {
@@ -150,11 +153,13 @@ describe('profileBuilder', () => {
     expect(brf).not.toContain('NaN');
   });
 
-  it('varies prefsCacheKey across all 5 preference fields', () => {
+  it('varies prefsCacheKey across all preference fields including travelMode', () => {
     const baseKey = prefsCacheKey(DEFAULT_PREFS);
     expect(prefsCacheKey({ ...DEFAULT_PREFS })).toBe(baseKey);
+    expect(baseKey.startsWith('bike-')).toBe(true);
 
     const variants: RoutingPrefs[] = [
+      { ...DEFAULT_PREFS, travelMode: 'walk' },
       { ...DEFAULT_PREFS, cobblestoneAversion: DEFAULT_PREFS.cobblestoneAversion - 10 },
       { ...DEFAULT_PREFS, trafficLightAversion: DEFAULT_PREFS.trafficLightAversion - 10 },
       { ...DEFAULT_PREFS, avoidPavingStones: !DEFAULT_PREFS.avoidPavingStones },
@@ -164,5 +169,68 @@ describe('profileBuilder', () => {
 
     const keys = new Set([baseKey, ...variants.map(prefsCacheKey)]);
     expect(keys.size).toBe(variants.length + 1);
+    expect(prefsCacheKey({ ...DEFAULT_PREFS, travelMode: 'walk' }).startsWith('walk-')).toBe(true);
+  });
+
+  it('normalizes travelMode in sanitizePrefs and delegates buildFahrrAdamProfile by mode', () => {
+    expect(DEFAULT_PREFS.travelMode).toBe('bike');
+    expect(sanitizePrefs({ ...DEFAULT_PREFS, travelMode: undefined }).travelMode).toBe('bike');
+    expect(sanitizePrefs({ ...DEFAULT_PREFS, travelMode: 'walk' }).travelMode).toBe('walk');
+
+    const bikePrefs: RoutingPrefs = { ...DEFAULT_PREFS, travelMode: 'bike' };
+    const walkPrefs: RoutingPrefs = { ...DEFAULT_PREFS, travelMode: 'walk', allowSteps: true };
+
+    expect(buildFahrrAdamProfile(bikePrefs)).toBe(buildBikeProfile(bikePrefs));
+    expect(buildFahrrAdamProfile(walkPrefs)).toBe(buildPedestrianProfile(walkPrefs));
+  });
+
+  it('generates a valid pedestrian BRF profile respecting steps, surfaces, quiet streets, and signals', () => {
+    const walkWithSteps = buildPedestrianProfile({
+      ...DEFAULT_PREFS,
+      travelMode: 'walk',
+      allowSteps: true,
+      cobblestoneAversion: 90,
+      trafficLightAversion: 75,
+      preferQuietStreets: true,
+    });
+    const walkStepFree = buildPedestrianProfile({
+      ...DEFAULT_PREFS,
+      travelMode: 'walk',
+      allowSteps: false,
+      cobblestoneAversion: 90,
+      trafficLightAversion: 75,
+      preferQuietStreets: false,
+    });
+
+    expect(walkWithSteps).toContain('---context:global');
+    expect(walkWithSteps).toContain('---context:way');
+    expect(walkWithSteps).toContain('---context:node');
+    expect(walkWithSteps).toContain('assign validForFoot = true');
+    expect(walkWithSteps).toContain('assign considerTurnRestrictions = false');
+    expect(walkWithSteps).toContain('assign turnInstructionMode = 3');
+    expect(walkWithSteps).toContain('assign maxSpeed = 6');
+    expect(walkWithSteps).toContain('assign allow_steps = true');
+    expect(walkWithSteps).toContain('highway=traffic_signals');
+    expect(walkWithSteps).toContain('crossing=traffic_signals');
+    expect(walkWithSteps).not.toContain('validForBikes');
+    expect(walkWithSteps).not.toContain('NaN');
+    expect(walkWithSteps).not.toContain('Infinity');
+
+    // Pedestrian signal detour cost should be gentler than bike mode for the same aversion
+    const bikeAt75 = buildBikeProfile({
+      ...DEFAULT_PREFS,
+      travelMode: 'bike',
+      trafficLightAversion: 75,
+    });
+    const walkSignalMatch = walkWithSteps.match(/if is_signal then (\d+) else 0/);
+    const bikeSignalMatch = bikeAt75.match(/if is_signal then (\d+) else 0/);
+    expect(walkSignalMatch).not.toBeNull();
+    expect(bikeSignalMatch).not.toBeNull();
+    expect(Number(walkSignalMatch![1])).toBeGreaterThan(0);
+    expect(Number(walkSignalMatch![1])).toBeLessThan(Number(bikeSignalMatch![1]));
+
+    expect(walkStepFree).toContain('assign allow_steps = false');
+    expect(walkStepFree).toContain('assign consider_traffic = 0.1');
+    expect(walkWithSteps).toContain('assign consider_traffic = 0.55');
   });
 });

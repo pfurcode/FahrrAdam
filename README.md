@@ -1,8 +1,8 @@
 # FahrrAdam
 
-**Smooth bicycle routing powered by OpenStreetMap & BRouter — avoiding cobblestones (*Kopfsteinpflaster*), rough paving, and traffic lights.**
+**Smooth bicycle & pedestrian routing powered by OpenStreetMap & BRouter — avoiding cobblestones (*Kopfsteinpflaster*), rough paving, steps, and traffic lights.**
 
-Built for cycling in **Hamburg** and working **worldwide**, with **zero API keys required**.
+Built for riding and walking in **Hamburg** and working **worldwide**, with **zero API keys required**.
 
 ---
 
@@ -26,21 +26,22 @@ Measured live against OpenStreetMap data via `brouter.de` with default settings:
 
 ## Features
 
+- **Bicycle & Pedestrian Modes**
+  - Switch between **Bicycle** (custom `.brf` vs `fastbike` baseline) and **Pedestrian / Walking** (custom `.brf` vs `hiking-beta` baseline), with mode-aware rider & walker presets (including step-free / stroller-friendly walking).
 - **Live Smoothness & Flow Sliders**
   - **Cobblestone & rough surface aversion (0–100%)**: Penalizes `surface=sett`, `surface=cobblestone`, `stone`, `pebblestone`, `grass_paver`, bad `smoothness`, and unpaved tracks — while preserving streets that have a dedicated smooth cycleway (`cycleway:surface=asphalt|concrete`).
-  - **Traffic light aversion (0–100%)**: Adds a configurable virtual detour cost per `highway=traffic_signals` / `crossing=traffic_signals` node (up to ~650 m/light).
-  - **Concrete pavers toggle**: Optionally penalize `surface=paving_stones` (*Gehwegplatten*).
-  - **Quieter streets toggle**: Steers away from high-traffic arterials via BRouter's `consider_traffic` model.
-- **Side-by-Side Comparison & Surface Breakdown**
-  - Color-coded route segments (**Emerald** = smooth asphalt/concrete, **Amber** = paving stones, **Red** = cobblestone/sett/rough, **Orange** = unpaved/gravel, **Slate** = untagged in OSM).
-  - Tap/click any colored segment on the map to inspect its raw OSM tags (`surface`, `cycleway:surface`, `smoothness`, `highway`).
-  - Clusters nearby traffic-signal nodes within 35 m so multi-node crossings count accurately as a single intersection.
-  - Computes a 0–100 **Smoothness Score**, elevation profile & climb/descent stats, and OsmAnd-style turn instructions (`timode=3`).
-- **Interactive Map & Mobile PWA**
-  - Free, open-source vector basemap from **OpenFreeMap** (automatic light & dark mode) plus a one-tap **CyclOSM** cycling layer toggle.
-  - Global address autocomplete & reverse geocoding via **Photon** (biased to the current map center, Hamburg by default).
-  - Click/tap map to add Start, Via, and Destination pins, or drag markers to reroute live.
-  - **Live GPS** follow mode for riding on Android phones, **GPX 1.1** & **GeoJSON** export (for OsmAnd, Komoot, Organic Maps, Garmin/Wahoo), shareable route URLs, and local saved favorites/recents.
+  - **Traffic light aversion (0–100%)**: Adds a configurable virtual detour cost per signalized node (`highway=traffic_signals`, `crossing=traffic_signals`, `traffic_signals=*`, `crossing:signals=yes`).
+  - **Concrete pavers, quieter streets & steps toggles**: Optionally penalize `surface=paving_stones` (*Gehwegplatten*), steer away from high-traffic arterials via `consider_traffic`, and control stair/step avoidance.
+- **Nearby OSM Traffic Light Detection & Surface Breakdown**
+  - Color-coded route segments (**Emerald** = smooth asphalt/concrete, **Amber** = paving stones, **Red** = cobblestone/sett/rough, **Orange** = unpaved/gravel, **Slate** = untagged in OSM) with click/tap inspection of raw OSM tags.
+  - Combines direct route-node detection with an **Overpass proximity check (within 24 m)** to catch traffic lights mapped on adjacent carriageways or separate sidepaths, clustering multi-node crossings within 35 m into single intersections.
+  - Computes a 0–100 **Smoothness Score**, interactive elevation & grade chart, and OsmAnd-style turn instructions (`timode=3`).
+- **On-Bike Turn-by-Turn Navigation HUD**
+  - Full-screen glove-friendly navigation mode with live GPS tracking (plus built-in route simulator), real-time speed/pace, live ETA clock, remaining traffic lights counter, proactive upcoming traffic-light & rough-surface alerts, and Web Speech voice + haptic guidance.
+- **Quick Planning, Appearance & Exports**
+  - One-tap **My GPS** start, **Swap** waypoints, and **Round Trip** controls, plus click/tap or drag-to-reroute markers and **Photon** address autocomplete.
+  - **OpenFreeMap** vector basemap with **System / Light / Dark** appearance override and a one-tap **CyclOSM** cycling layer toggle.
+  - **GPX 1.1** & **GeoJSON** export (with optional turn instruction & traffic-signal waypoints), shareable route URLs (including `mode=bike|walk`), and local saved favorites/recents.
 
 ---
 
@@ -66,7 +67,7 @@ Open http://localhost:5173/ in your browser (or open the LAN URL printed by Vite
 | Command | Description |
 | --- | --- |
 | `npm run dev` | Start Vite dev server with HMR (exposed on LAN via `host: true`) |
-| `npm test` | Run the Vitest unit test suite (39 tests across 7 suites) |
+| `npm test` | Run the Vitest unit test suite (130+ tests across 13 suites) |
 | `npm run build` | Type-check with `tsc` and build the production bundle into `dist/` |
 | `npm run preview` | Preview the production build locally |
 
@@ -102,22 +103,36 @@ FahrrAdam/
 │   ├── data/
 │   │   └── hamburgPresets.ts   # Hamburg default center & demo routes
 │   ├── map/
-│   │   ├── elevationChart.ts   # Interactive SVG elevation & grade profile chart
-│   │   └── mapController.ts    # MapLibre GL map, OpenFreeMap/CyclOSM, markers, popups
+│   │   ├── elevationChart.ts        # Interactive SVG elevation & grade profile chart
+│   │   ├── mapController.ts         # MapLibre GL map, OpenFreeMap/CyclOSM, markers, popups
+│   │   └── navigationLayer.ts       # Live GPS puck, heading cone & navigation camera overlay
+│   ├── navigation/
+│   │   ├── navigationEngine.ts      # Turn-by-turn state, ETA, speed/pace & upcoming alerts
+│   │   ├── routeSimulator.ts        # Simulated GPS playback for testing navigation
+│   │   ├── voiceGuide.ts            # Web Speech API voice announcements & haptics
+│   │   └── types.ts                 # Navigation HUD & snapshot interfaces
 │   ├── routing/
-│   │   ├── profileBuilder.ts   # Custom BRouter .brf generator & weight math
-│   │   ├── brouterClient.ts    # BRouter API client with caching & retry
-│   │   ├── routeAnalyzer.ts    # Surface breakdown, signal clustering, elevation, turns
-│   │   ├── geocoder.ts         # Photon OSM place search & reverse geocoding
-│   │   └── gpxExport.ts        # GPX 1.1 & GeoJSON export
+│   │   ├── profileBuilder.ts        # Custom BRouter bike & walk .brf generator & weights
+│   │   ├── brouterClient.ts         # BRouter API client with caching & retry
+│   │   ├── routeAnalyzer.ts         # Surface breakdown, signal clustering, elevation, turns
+│   │   ├── trafficSignalEnricher.ts # Overpass 24 m proximity traffic-signal enrichment
+│   │   ├── geocoder.ts              # Photon OSM place search & reverse geocoding
+│   │   └── gpxExport.ts             # GPX 1.1 & GeoJSON export (turns & signal waypoints)
 │   ├── ui/
-│   │   ├── helpDialog.ts       # Native <dialog> help & keyboard shortcuts modal
-│   │   ├── resultsPanel.ts     # Route comparison, surface breakdown, elevation & turns UI
-│   │   ├── routeStorage.ts     # localStorage persistence for recents, favorites & prefs
-│   │   ├── urlState.ts         # Shareable URL serialization
-│   │   └── waypointsPanel.ts   # Waypoint search & autocomplete panel
+│   │   ├── bottomSheet.ts           # Mobile draggable bottom-sheet controller
+│   │   ├── helpDialog.ts            # Native <dialog> help & keyboard shortcuts modal
+│   │   ├── icons.ts                 # Inline SVG icon helpers
+│   │   ├── navigationHud.ts         # Full-screen on-bike/walking turn-by-turn HUD
+│   │   ├── resultsPanel.ts          # Route comparison, surface breakdown, elevation & turns UI
+│   │   ├── routeStorage.ts          # localStorage persistence (recents, favorites, prefs, theme)
+│   │   ├── urlState.ts              # Shareable URL serialization (waypoints, mode & prefs)
+│   │   └── waypointsPanel.ts        # Waypoint search, GPS start, swap & round-trip controls
 │   ├── styles/
-│   │   └── main.css            # Responsive desktop sidebar / mobile bottom-sheet CSS
+│   │   ├── main.css                 # Entry stylesheet importing modular token/layout styles
+│   │   ├── tokens.css               # Design tokens & light/dark color-scheme variables
+│   │   ├── shell.css                # Sidebar, bottom sheet & planning controls layout
+│   │   ├── results.css              # Route comparison cards, charts & turn list styles
+│   │   └── navigation.css           # Glove-friendly full-screen navigation HUD styles
 │   └── utils/
 │       └── html.ts             # HTML escaping utilities
 ├── vite.config.ts
@@ -131,6 +146,7 @@ FahrrAdam/
 - **Map Data:** [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL)
 - **Routing Engine:** [BRouter](https://brouter.de/) (`brouter.de` public instance)
 - **Geocoding:** [Photon](https://photon.komoot.io/) by Komoot
+- **Nearby Traffic Signals:** [Overpass API](https://overpass-api.de/) (optional 24 m proximity enrichment)
 - **Vector Basemap:** [OpenFreeMap](https://openfreemap.org/) (`liberty` & `dark` styles)
 - **Cycling Overlay Basemap:** [CyclOSM](https://www.cyclosm.org/)
 

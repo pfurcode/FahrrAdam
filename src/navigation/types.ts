@@ -2,6 +2,7 @@ import type {
   LngLat,
   RouteId,
   SurfaceCategory,
+  TravelMode,
   TurnInstruction,
 } from '../types';
 
@@ -58,6 +59,8 @@ export interface NavigationSnapshot {
   currentSurface: SurfaceCategory;
   upcomingSurfaceAlert: UpcomingSurfaceAlert | null;
   upcomingTrafficLightMeters: number | null;
+  remainingTrafficLightsCount: number;
+  travelMode: TravelMode;
 }
 
 export interface NavigationMapPose {
@@ -87,4 +90,6 @@ export interface NavigationHudState {
   gpsStatus: GpsStatus;
   gpsError: string | null;
   recalculating: boolean;
+  travelMode: TravelMode;
+  hapticsEnabled?: boolean;
 }

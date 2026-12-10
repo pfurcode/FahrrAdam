@@ -1,9 +1,16 @@
 import { DEFAULT_PREFS } from '../routing/profileBuilder';
-import type { RoutingPrefs, SavedRoute, Waypoint } from '../types';
+import type {
+  ColorSchemePreference,
+  RoutingPrefs,
+  SavedRoute,
+  TravelMode,
+  Waypoint,
+} from '../types';
 
 const RECENT_KEY = 'fahrradam:recent:v1';
 const FAVORITES_KEY = 'fahrradam:favorites:v1';
 const PREFS_KEY = 'fahrradam:prefs:v1';
+const COLOR_SCHEME_KEY = 'fahrradam:color-scheme';
 
 const MAX_RECENT = 6;
 const MAX_FAVORITES = 12;
@@ -29,6 +36,19 @@ function safeSetItem(key: string, value: string): void {
   } catch {
     // Ignore blocked storage or QuotaExceededError gracefully
   }
+}
+
+function safeRemoveItem(key: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore blocked storage gracefully
+  }
+}
+
+function parseTravelMode(raw: unknown): TravelMode {
+  return raw === 'walk' ? 'walk' : 'bike';
 }
 
 function isValidCoord(lat: unknown, lng: unknown): boolean {
@@ -71,6 +91,7 @@ function parsePrefs(raw: unknown): RoutingPrefs | null {
   };
 
   return {
+    travelMode: parseTravelMode(obj['travelMode']),
     cobblestoneAversion: clampPct(
       obj['cobblestoneAversion'],
       DEFAULT_PREFS.cobblestoneAversion,
@@ -108,7 +129,10 @@ function parseSavedRoute(raw: unknown): SavedRoute | null {
   }
   if (waypoints.length < 2) return null;
 
-  const prefs = parsePrefs(obj['prefs']) ?? { ...DEFAULT_PREFS };
+  const prefs = parsePrefs(obj['prefs']) ?? {
+    ...DEFAULT_PREFS,
+    travelMode: parseTravelMode(DEFAULT_PREFS.travelMode),
+  };
   const savedAt =
     typeof obj['savedAt'] === 'number' && Number.isFinite(obj['savedAt'])
       ? obj['savedAt']
@@ -204,7 +228,7 @@ export function recordRecentRoute(
     id: `recent-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: buildRouteName(valid),
     waypoints: valid,
-    prefs: { ...prefs },
+    prefs: { ...prefs, travelMode: parseTravelMode(prefs.travelMode) },
     savedAt: Date.now(),
     distanceMeters: summary?.distanceMeters,
     smoothnessScore: summary?.smoothnessScore,
@@ -249,7 +273,7 @@ export function toggleFavoriteRoute(
     id: `fav-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: buildRouteName(valid),
     waypoints: valid,
-    prefs: { ...prefs },
+    prefs: { ...prefs, travelMode: parseTravelMode(prefs.travelMode) },
     savedAt: Date.now(),
     distanceMeters: summary?.distanceMeters,
     smoothnessScore: summary?.smoothnessScore,
@@ -277,5 +301,25 @@ export function loadSavedPrefs(): RoutingPrefs | null {
 }
 
 export function savePrefs(prefs: RoutingPrefs): void {
-  safeSetItem(PREFS_KEY, JSON.stringify(prefs));
+  const normalized: RoutingPrefs = {
+    ...prefs,
+    travelMode: parseTravelMode(prefs.travelMode),
+  };
+  safeSetItem(PREFS_KEY, JSON.stringify(normalized));
+}
+
+export function loadColorSchemePref(): ColorSchemePreference {
+  const raw = safeGetItem(COLOR_SCHEME_KEY);
+  if (raw === 'light' || raw === 'dark') {
+    return raw;
+  }
+  return 'system';
+}
+
+export function saveColorSchemePref(pref: ColorSchemePreference): void {
+  if (pref === 'light' || pref === 'dark') {
+    safeSetItem(COLOR_SCHEME_KEY, pref);
+  } else {
+    safeRemoveItem(COLOR_SCHEME_KEY);
+  }
 }

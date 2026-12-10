@@ -645,21 +645,22 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.36rem;
-  min-block-size: 42px;
-  padding: 0 1.08rem;
+  gap: 0.38rem;
+  min-block-size: 44px;
+  padding: 0 1.12rem;
   border: 0;
   border-radius: var(--r-pill);
   background: var(--brand);
   color: var(--brand-text);
   font-size: 0.92rem;
-  font-weight: 720;
+  font-weight: 740;
   letter-spacing: -0.01em;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 135, 90, 0.28);
+  box-shadow: 0 4px 16px var(--brand-glow), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   transition:
     background-color var(--dur-fast) ease,
-    transform var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring),
     opacity var(--dur-fast) ease;
 }
 
@@ -718,16 +719,138 @@ textarea {
 }
 
 @media (forced-colors: active) {
-  .ios-seg-btn[aria-selected="true"] {
+  .ios-seg-btn[aria-selected="true"],
+  .mode-pill[aria-pressed="true"],
+  .mode-pill.is-active,
+  .theme-seg-btn[aria-pressed="true"] {
     border: 2px solid Highlight;
   }
 }
 
-/* Peek detent hides segmented tabs & scroll body cleanly for an ultra-minimal iPhone bar */
+/* Segmented Bike / Walk Travel Mode Switcher */
+.mode-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  margin-block-end: 0.42rem;
+  border-radius: var(--r-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  transition:
+    opacity var(--dur-fast) ease,
+    max-block-size var(--dur-med) var(--ease-out),
+    margin-block var(--dur-med) var(--ease-out);
+}
+
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-block-size: 36px;
+  padding: 0.3rem 0.75rem;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 660;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.mode-pill:hover:not([aria-pressed="true"]):not(.is-active) {
+  color: var(--text-primary);
+}
+
+.mode-pill:active {
+  transform: scale(0.97);
+}
+
+.mode-pill[aria-pressed="true"],
+.mode-pill.is-active {
+  background: var(--brand);
+  color: var(--brand-text);
+  font-weight: 720;
+  box-shadow: 0 2px 8px var(--brand-glow);
+}
+
+/* Theme Segmented Control (System / Light / Dark) */
+.theme-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.theme-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-block-size: 36px;
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 640;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.theme-seg-btn:hover:not([aria-pressed="true"]) {
+  color: var(--text-primary);
+}
+
+.theme-seg-btn:active {
+  transform: scale(0.97);
+}
+
+.theme-seg-btn[aria-pressed="true"] {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-weight: 720;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14), 0 0 0 0.5px var(--border-color);
+}
+
+.theme-seg-btn[aria-pressed="true"] .fahrr-icon {
+  color: var(--brand);
+}
+
+/* Peek detent hides mode switcher, segmented tabs & scroll body cleanly for an ultra-minimal iPhone bar */
 @media (max-width: 859px) {
   .sidebar[data-detent="peek"] .sheet-chrome {
     border-bottom-color: transparent;
     padding-bottom: max(0.65rem, var(--sab));
+  }
+
+  .sidebar[data-detent="peek"] .mode-switcher {
+    opacity: 0;
+    pointer-events: none;
+    max-block-size: 0;
+    margin-block: 0;
+    padding-block: 0;
+    border-width: 0;
+    overflow: hidden;
   }
 
   .sidebar[data-detent="peek"] .ios-segmented {
@@ -742,6 +865,17 @@ textarea {
     opacity: 0;
     pointer-events: none;
     overflow: hidden;
+  }
+
+  .mode-switcher {
+    padding: 2.5px;
+    margin-block-end: 0.34rem;
+  }
+
+  .mode-pill {
+    min-block-size: 34px;
+    padding: 0.24rem 0.65rem;
+    font-size: 0.8rem;
   }
 }
 
@@ -863,6 +997,16 @@ textarea {
 
   .sheet-chrome {
     padding-bottom: 0.45rem;
+  }
+
+  .mode-switcher {
+    margin-block-end: 0.26rem;
+    padding: 2px;
+  }
+
+  .mode-pill {
+    min-block-size: 30px;
+    font-size: 0.78rem;
   }
 
   .sheet-peek-bar {
@@ -1023,14 +1167,75 @@ textarea {
   display: none;
 }
 
-.wp-action-btn--add:hover {
+.wp-action-btn--add:hover,
+.wp-action-btn--locate:hover {
   background: var(--brand-soft);
   color: var(--brand);
+}
+
+.wp-action-btn--locate {
+  color: var(--brand);
+  background: var(--brand-soft);
 }
 
 .wp-action-btn--remove:hover {
   background: var(--status-bad-bg);
   color: var(--status-bad-text);
+}
+
+/* One-tap On-Bike Quick Route Action Chips (From GPS, Reverse, Round Trip) */
+.quick-route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.55rem 0.65rem;
+  border-top: 0.5px solid var(--border-color);
+  background: var(--bg-surface);
+  border-radius: 0 0 var(--r-md) var(--r-md);
+}
+
+.quick-route-actions[hidden] {
+  display: none;
+}
+
+.quick-action-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.34rem;
+  min-block-size: 36px;
+  padding: 0.32rem 0.72rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 660;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: var(--shadow-card);
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.quick-action-chip .fahrr-icon {
+  color: var(--brand);
+}
+
+.quick-action-chip:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand-soft-border);
+  color: var(--brand);
+}
+
+.quick-action-chip:active {
+  transform: scale(0.96);
 }
 
 /* Frosted Autocomplete Suggestions Popover */
@@ -1942,10 +2147,15 @@ input[type="checkbox"][switch]:focus-visible {
 }
 
 @media (prefers-color-scheme: dark) {
-  .maplibregl-ctrl-group button .maplibregl-ctrl-icon,
-  .maplibregl-ctrl-attrib-button {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .maplibregl-ctrl-group button .maplibregl-ctrl-icon,
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .maplibregl-ctrl-attrib-button {
     filter: invert(1) brightness(1.1);
   }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .maplibregl-ctrl-group button .maplibregl-ctrl-icon,
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .maplibregl-ctrl-attrib-button {
+  filter: invert(1) brightness(1.1);
 }
 
 /* Prevent collision between MapLibre top-right controls and our mobile action stack */
@@ -2022,22 +2232,83 @@ input[type="checkbox"][switch]:focus-visible {
   background: #dc2626;
 }
 
-/* Traffic Signal Markers */
+/* Traffic Signal Markers — High-Contrast On-Route vs Proximity-Detected */
 .signal-marker {
+  position: relative;
   display: grid;
   place-items: center;
-  inline-size: 24px;
-  block-size: 24px;
+  inline-size: 26px;
+  block-size: 26px;
   padding: 0;
   border-radius: 50%;
-  border: 1.5px solid var(--border-strong);
-  background: var(--bg-glass-strong);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  border: 2px solid #ffffff;
+  background: #1e293b;
+  color: #fbbf24;
   font-size: 0.74rem;
   line-height: 1;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.36),
+    0 0 0 1px rgba(15, 23, 42, 0.16);
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.signal-marker:hover {
+  transform: scale(1.12);
+}
+
+.signal-marker--proximity {
+  background: #78350f;
+  color: #fde68a;
+  border-color: #fef3c7;
+  box-shadow:
+    0 0 0 2.5px rgba(245, 158, 11, 0.55),
+    0 3px 10px rgba(15, 23, 42, 0.38);
+}
+
+.signal-marker--proximity::after {
+  content: '';
+  position: absolute;
+  top: -3px;
+  inset-inline-end: -3px;
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.popup-signal-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.16rem;
+  padding-inline-end: 1.25rem;
+}
+
+.popup-signal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.08rem 0.42rem;
+  border-radius: var(--r-pill);
+  font-size: 0.66rem;
+  font-weight: 740;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.popup-signal-badge--route {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.popup-signal-badge--proximity {
+  background: var(--proximity-bg);
+  color: var(--proximity-text);
+  border: 1px solid var(--proximity-border);
 }
 
 /* Apple-Maps-Style Pulsing Blue GPS Location Dot */
@@ -2206,8 +2477,18 @@ input[type="checkbox"][switch]:focus-visible {
   .wp-action-btn,
   .saved-route-del,
   .map-brand-help,
-  .map-context-menu__item {
+  .map-context-menu__item,
+  .quick-action-chip,
+  .theme-seg-btn {
     min-block-size: 44px;
+  }
+
+  .mode-pill {
+    min-block-size: 38px;
+  }
+
+  .sheet-go-btn {
+    min-block-size: 48px;
   }
 
   .ios-seg-btn {
@@ -2238,7 +2519,11 @@ input[type="checkbox"][switch]:focus-visible {
   .sheet-go-btn,
   .map-ctrl-btn,
   .demo-chip,
-  .preset-chip {
+  .preset-chip,
+  .mode-pill,
+  .quick-action-chip,
+  .theme-seg-btn,
+  .signal-marker {
     transition-duration: 0.01ms !important;
   }
 

@@ -1,11 +1,76 @@
+import type { TravelMode } from '../types';
 import type { NavigationSnapshot } from './types';
 
-const PRE_TURN_MAX_METERS = 210;
-const PRE_TURN_MIN_METERS = 70;
-const IMMEDIATE_TURN_MAX_METERS = 55;
-const NOW_TURN_MAX_METERS = 20;
-const SURFACE_WARN_MAX_METERS = 120;
+interface VoiceModeThresholds {
+  preTurnMaxMeters: number;
+  preTurnMinMeters: number;
+  immediateTurnMaxMeters: number;
+  nowTurnMaxMeters: number;
+  surfaceWarnMaxMeters: number;
+  trafficLightWarnMaxMeters: number;
+}
+
+const VOICE_MODE_THRESHOLDS: Record<TravelMode, VoiceModeThresholds> = {
+  bike: {
+    preTurnMaxMeters: 210,
+    preTurnMinMeters: 70,
+    immediateTurnMaxMeters: 55,
+    nowTurnMaxMeters: 20,
+    surfaceWarnMaxMeters: 120,
+    trafficLightWarnMaxMeters: 110,
+  },
+  walk: {
+    preTurnMaxMeters: 95,
+    preTurnMinMeters: 35,
+    immediateTurnMaxMeters: 25,
+    nowTurnMaxMeters: 10,
+    surfaceWarnMaxMeters: 60,
+    trafficLightWarnMaxMeters: 55,
+  },
+};
+
 const OFF_ROUTE_THROTTLE_MS = 15_000;
+const TRAFFIC_LIGHT_THROTTLE_MS = 18_000;
+
+export type AnnouncementKind =
+  | 'arrival'
+  | 'off-route'
+  | 'rejoin'
+  | 'turn-immediate'
+  | 'turn-pre'
+  | 'surface'
+  | 'traffic-light';
+
+export interface VoiceAnnouncementEvent {
+  phrase: string;
+  kind: AnnouncementKind;
+}
+
+const HAPTIC_PATTERNS: Record<AnnouncementKind, number | number[]> = {
+  arrival: [50, 40, 90],
+  'off-route': [65, 50, 65],
+  rejoin: 25,
+  'turn-immediate': [40, 35, 40],
+  'turn-pre': 30,
+  surface: 25,
+  'traffic-light': 20,
+};
+
+/**
+ * Safely triggers a subtle haptic vibration pattern via the Web Vibration API.
+ * Never throws in unsupported browsers, Node, or Vitest environments.
+ */
+export function triggerHaptic(pattern: number | number[]): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const vibrate = (navigator as { vibrate?: (p: number | number[]) => boolean })
+    .vibrate;
+  if (typeof vibrate !== 'function') return false;
+  try {
+    return Boolean(vibrate.call(navigator, pattern));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Formats a distance in meters into natural spoken English:
@@ -49,17 +114,32 @@ export class VoiceAnnouncementScheduler {
   private announcedArrival = false;
   private wasOffRoute = false;
   private lastOffRouteAnnouncedAtMs: number | null = null;
+  private lastTrafficLightAnnouncedAtMs: number | null = null;
   private readonly announcedPreTurnCues = new Set<number>();
   private readonly announcedImmediateCues = new Set<number>();
   private readonly announcedSurfaceKeys = new Set<string>();
+  private readonly announcedTrafficLightKeys = new Set<number>();
 
   evaluate(snapshot: NavigationSnapshot, nowMs = Date.now()): string | null {
+    return this.evaluateWithEvent(snapshot, nowMs)?.phrase ?? null;
+  }
+
+  evaluateWithEvent(
+    snapshot: NavigationSnapshot,
+    nowMs = Date.now(),
+  ): VoiceAnnouncementEvent | null {
+    const mode: TravelMode = snapshot.travelMode ?? 'bike';
+    const thresholds = VOICE_MODE_THRESHOLDS[mode];
+
     // 1. Arrival (announced once)
     if (snapshot.arrived) {
       this.wasOffRoute = false;
       if (!this.announcedArrival) {
         this.announcedArrival = true;
-        return 'You have arrived at your destination.';
+        return {
+          phrase: 'You have arrived at your destination.',
+          kind: 'arrival',
+        };
       }
       return null;
     }
@@ -73,7 +153,10 @@ export class VoiceAnnouncementScheduler {
           nowMs - this.lastOffRouteAnnouncedAtMs >= OFF_ROUTE_THROTTLE_MS;
         if (canAnnounce) {
           this.lastOffRouteAnnouncedAtMs = nowMs;
-          return 'Off route. Follow the line to rejoin, or recalculate.';
+          return {
+            phrase: 'Off route. Follow the line to rejoin, or recalculate.',
+            kind: 'off-route',
+          };
         }
       }
       return null;
@@ -81,10 +164,13 @@ export class VoiceAnnouncementScheduler {
 
     if (this.wasOffRoute) {
       this.wasOffRoute = false;
-      return 'Back on route.';
+      return {
+        phrase: 'Back on route.',
+        kind: 'rejoin',
+      };
     }
 
-    // 3. Turn announcements (pre-turn and immediate)
+    // 3. Turn announcements (mode-aware pre-turn and immediate)
     const cue = snapshot.currentCue;
     const cueIndex = snapshot.currentCueIndex;
     const distToTurn = snapshot.distanceToNextTurnMeters;
@@ -93,24 +179,33 @@ export class VoiceAnnouncementScheduler {
       const text = cleanCueText(cue.text);
 
       if (
-        distToTurn <= IMMEDIATE_TURN_MAX_METERS &&
+        distToTurn <= thresholds.immediateTurnMaxMeters &&
         !this.announcedImmediateCues.has(cueIndex)
       ) {
         this.announcedImmediateCues.add(cueIndex);
         this.announcedPreTurnCues.add(cueIndex);
-        if (distToTurn <= NOW_TURN_MAX_METERS) {
-          return `Now, ${text}.`;
+        if (distToTurn <= thresholds.nowTurnMaxMeters) {
+          return {
+            phrase: `Now, ${text}.`,
+            kind: 'turn-immediate',
+          };
         }
-        return `In ${formatSpokenDistance(distToTurn)}, ${text}.`;
+        return {
+          phrase: `In ${formatSpokenDistance(distToTurn)}, ${text}.`,
+          kind: 'turn-immediate',
+        };
       }
 
       if (
-        distToTurn <= PRE_TURN_MAX_METERS &&
-        distToTurn > PRE_TURN_MIN_METERS &&
+        distToTurn <= thresholds.preTurnMaxMeters &&
+        distToTurn > thresholds.preTurnMinMeters &&
         !this.announcedPreTurnCues.has(cueIndex)
       ) {
         this.announcedPreTurnCues.add(cueIndex);
-        return `In ${formatSpokenDistance(distToTurn)}, ${text}.`;
+        return {
+          phrase: `In ${formatSpokenDistance(distToTurn)}, ${text}.`,
+          kind: 'turn-pre',
+        };
       }
     }
 
@@ -119,7 +214,7 @@ export class VoiceAnnouncementScheduler {
     if (
       alert &&
       (alert.category === 'cobblestone' || alert.category === 'unpaved') &&
-      alert.distanceMeters <= SURFACE_WARN_MAX_METERS
+      alert.distanceMeters <= thresholds.surfaceWarnMaxMeters
     ) {
       const segStartBucket =
         Math.round(
@@ -131,9 +226,40 @@ export class VoiceAnnouncementScheduler {
         this.announcedSurfaceKeys.add(surfaceKey);
         const spokenDist = formatSpokenDistance(alert.distanceMeters);
         if (alert.category === 'cobblestone') {
-          return `Heads up: cobblestones ahead in ${spokenDist}.`;
+          return {
+            phrase: `Heads up: cobblestones ahead in ${spokenDist}.`,
+            kind: 'surface',
+          };
         }
-        return `Unpaved path ahead in ${spokenDist}.`;
+        return {
+          phrase: `Unpaved path ahead in ${spokenDist}.`,
+          kind: 'surface',
+        };
+      }
+    }
+
+    // 5. Upcoming traffic light warning (deduplicated per junction & throttled)
+    const signalDist = snapshot.upcomingTrafficLightMeters;
+    if (
+      signalDist !== null &&
+      signalDist > 0 &&
+      signalDist <= thresholds.trafficLightWarnMaxMeters
+    ) {
+      const signalBucket =
+        Math.round((snapshot.distanceAlongRouteMeters + signalDist) / 20) * 20;
+      const canAnnounceSignal =
+        !this.announcedTrafficLightKeys.has(signalBucket) &&
+        (this.lastTrafficLightAnnouncedAtMs === null ||
+          nowMs - this.lastTrafficLightAnnouncedAtMs >=
+            TRAFFIC_LIGHT_THROTTLE_MS);
+
+      if (canAnnounceSignal) {
+        this.announcedTrafficLightKeys.add(signalBucket);
+        this.lastTrafficLightAnnouncedAtMs = nowMs;
+        return {
+          phrase: `Traffic light ahead in ${formatSpokenDistance(signalDist)}.`,
+          kind: 'traffic-light',
+        };
       }
     }
 
@@ -144,14 +270,17 @@ export class VoiceAnnouncementScheduler {
     this.announcedArrival = false;
     this.wasOffRoute = false;
     this.lastOffRouteAnnouncedAtMs = null;
+    this.lastTrafficLightAnnouncedAtMs = null;
     this.announcedPreTurnCues.clear();
     this.announcedImmediateCues.clear();
     this.announcedSurfaceKeys.clear();
+    this.announcedTrafficLightKeys.clear();
   }
 }
 
 export interface VoiceGuideOptions {
   enabled?: boolean;
+  hapticsEnabled?: boolean;
   lang?: string;
   rate?: number;
 }
@@ -173,11 +302,13 @@ function getSpeechSynthesis(): SpeechSynthesis | null {
 export class VoiceGuide {
   private readonly scheduler = new VoiceAnnouncementScheduler();
   private enabled: boolean;
+  private hapticsEnabled: boolean;
   private readonly lang: string;
   private readonly rate: number;
 
   constructor(options?: VoiceGuideOptions) {
     this.enabled = options?.enabled ?? true;
+    this.hapticsEnabled = options?.hapticsEnabled ?? true;
     this.lang = options?.lang ?? 'en-US';
     this.rate = options?.rate ?? 1.0;
   }
@@ -200,12 +331,25 @@ export class VoiceGuide {
     }
   }
 
-  processSnapshot(snapshot: NavigationSnapshot): string | null {
-    const phrase = this.scheduler.evaluate(snapshot);
-    if (phrase && this.enabled) {
-      this.speakNow(phrase);
+  isHapticsEnabled(): boolean {
+    return this.hapticsEnabled;
+  }
+
+  setHapticsEnabled(enabled: boolean): void {
+    this.hapticsEnabled = enabled;
+  }
+
+  processSnapshot(snapshot: NavigationSnapshot, nowMs = Date.now()): string | null {
+    const event = this.scheduler.evaluateWithEvent(snapshot, nowMs);
+    if (!event) return null;
+
+    if (this.hapticsEnabled) {
+      triggerHaptic(HAPTIC_PATTERNS[event.kind]);
     }
-    return phrase;
+    if (this.enabled) {
+      this.speakNow(event.phrase);
+    }
+    return event.phrase;
   }
 
   speakNow(text: string): void {

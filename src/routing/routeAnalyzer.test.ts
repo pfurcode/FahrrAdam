@@ -4,6 +4,7 @@ import {
   analyzeBRouterGeoJson,
   classifySegmentSurface,
   clusterTrafficSignals,
+  computeSmoothnessScore,
   haversineMeters,
   isTrafficSignalNode,
   parseTags,
@@ -114,8 +115,101 @@ describe('routeAnalyzer helpers', () => {
 
     expect(clusters).toHaveLength(2);
     expect(clusters[0].nodeCount).toBe(2);
+    expect(clusters[0].source).toBe('route');
     expect(clusters[1].nodeCount).toBe(1);
+    expect(clusters[1].source).toBe('route');
     expect(Number.isFinite(clusters[0].distanceFromStartMeters)).toBe(true);
+  });
+
+  it('recognizes modern OSM traffic signal tag variants in isTrafficSignalNode', () => {
+    expect(
+      isTrafficSignalNode(parseTags('highway=crossing crossing:signals=yes')),
+    ).toBe(true);
+    expect(
+      isTrafficSignalNode(parseTags('highway=crossing crossing:signals=separate')),
+    ).toBe(true);
+    expect(
+      isTrafficSignalNode(parseTags('highway=crossing crossing:signals=dedicated')),
+    ).toBe(true);
+    expect(isTrafficSignalNode(parseTags('crossing:signals=yes'))).toBe(true);
+    expect(isTrafficSignalNode(parseTags('crossing:signals=separate'))).toBe(true);
+    expect(isTrafficSignalNode(parseTags('crossing:signals=dedicated'))).toBe(true);
+    expect(isTrafficSignalNode(parseTags('crossing:signals=no'))).toBe(false);
+
+    expect(isTrafficSignalNode(parseTags('traffic_signals=signal'))).toBe(true);
+    expect(isTrafficSignalNode(parseTags('traffic_signals=crossing'))).toBe(true);
+    expect(isTrafficSignalNode(parseTags('traffic_signals=no'))).toBe(false);
+    expect(isTrafficSignalNode({ traffic_signals: '' })).toBe(false);
+
+    expect(isTrafficSignalNode(parseTags('bicycle_signals=yes'))).toBe(true);
+    expect(isTrafficSignalNode(parseTags('bicycle_signals=no'))).toBe(false);
+  });
+
+  it('preserves source precedence and minimum offsetMeters in clusterTrafficSignals', () => {
+    const mixed = clusterTrafficSignals([
+      {
+        lng: 9.994375,
+        lat: 53.551521,
+        tags: 'highway=traffic_signals',
+        source: 'proximity',
+        offsetMeters: 16,
+      },
+      {
+        lng: 9.99442,
+        lat: 53.55154,
+        tags: 'highway=crossing crossing:signals=yes',
+        source: 'route',
+      },
+      {
+        lng: 9.985,
+        lat: 53.555,
+        tags: 'highway=traffic_signals',
+        source: 'proximity',
+        offsetMeters: 19,
+      },
+      {
+        lng: 9.98505,
+        lat: 53.55502,
+        tags: 'highway=traffic_signals',
+        source: 'proximity',
+        offsetMeters: 11,
+      },
+    ]);
+
+    expect(mixed).toHaveLength(2);
+    expect(mixed[0].source).toBe('route');
+    expect(mixed[0].offsetMeters).toBeUndefined();
+    expect(mixed[0].nodeCount).toBe(2);
+
+    expect(mixed[1].source).toBe('proximity');
+    expect(mixed[1].offsetMeters).toBe(11);
+    expect(mixed[1].nodeCount).toBe(2);
+  });
+
+  it('returns traffic signal clusters sorted ascending by distanceFromStartMeters', () => {
+    const clusters = clusterTrafficSignals([
+      { lng: 9.998, lat: 53.55, tags: 'highway=traffic_signals', distanceFromStartMeters: 920 },
+      { lng: 9.991, lat: 53.55, tags: 'highway=traffic_signals', distanceFromStartMeters: 150 },
+      { lng: 9.995, lat: 53.55, tags: 'highway=traffic_signals', distanceFromStartMeters: 510 },
+    ]);
+
+    expect(clusters.map((c) => c.distanceFromStartMeters)).toEqual([150, 510, 920]);
+    expect(clusters.map((c) => c.id)).toEqual(['sig-0', 'sig-1', 'sig-2']);
+  });
+
+  it('computes consistent smoothnessScore via computeSmoothnessScore helper', () => {
+    const stats = {
+      smooth: 1500,
+      paving_stones: 200,
+      cobblestone: 100,
+      unpaved: 0,
+      unknown: 200,
+    };
+    const scoreNoSignals = computeSmoothnessScore(stats, 2000, 0);
+    const scoreWithSignals = computeSmoothnessScore(stats, 2000, 4);
+    expect(scoreNoSignals).toBeGreaterThan(scoreWithSignals);
+    expect(scoreWithSignals).toBeGreaterThanOrEqual(0);
+    expect(scoreNoSignals).toBeLessThanOrEqual(100);
   });
 
   it('computes haversineMeters safely for identical and antipodal coordinates', () => {
@@ -253,10 +347,18 @@ describe('analyzeBRouterGeoJson', () => {
     );
 
     expect(route.trafficLightJunctions).toHaveLength(1);
+    expect(route.trafficLightJunctions[0].source).toBe('route');
     expect(Number.isFinite(route.trafficLightJunctions[0].distanceFromStartMeters)).toBe(
       true,
     );
     expect(route.trafficLightJunctions[0].distanceFromStartMeters).toBeGreaterThan(0);
+    expect(route.smoothnessScore).toBe(
+      computeSmoothnessScore(
+        route.surfaceStats,
+        route.distanceMeters,
+        route.trafficLightJunctions.length,
+      ),
+    );
 
     expect(route.turnInstructions.length).toBeGreaterThanOrEqual(2);
     expect(route.turnInstructions[0].maneuver).toBe('turn-left');

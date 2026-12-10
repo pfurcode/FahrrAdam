@@ -10,6 +10,7 @@ import type {
   RouteHoverInfo,
   RouteId,
   SurfaceCategory,
+  TrafficSignalCluster,
   TurnInstruction,
   Waypoint,
 } from '../types';
@@ -23,6 +24,111 @@ export type { MapContextAction, RouteHoverInfo, RouteId };
 export interface SegmentProjection {
   lngLat: LngLat;
   distanceMeters: number;
+}
+
+export interface SignalDisplayInfo {
+  isProximity: boolean;
+  source: 'route' | 'proximity';
+  title: string;
+  badgeLabel: string;
+  distanceLabel: string;
+  nodeSummary: string;
+  ariaLabel: string;
+  offsetMeters: number | null;
+}
+
+export function resolveColorSchemeIsDark(
+  override: 'light' | 'dark' | 'system' | null,
+  mediaMatches: boolean,
+): boolean {
+  if (override === 'dark') return true;
+  if (override === 'light') return false;
+  return mediaMatches;
+}
+
+function readMetaColorSchemeOverride(): 'light' | 'dark' | null {
+  if (typeof document === 'undefined') return null;
+  const content = document
+    .querySelector('meta[name="color-scheme"]')
+    ?.getAttribute('content')
+    ?.trim();
+  if (content === 'light' || content === 'dark') return content;
+  return null;
+}
+
+export function buildSignalDisplayInfo(
+  cluster: TrafficSignalCluster,
+): SignalDisplayInfo {
+  const isProximity = cluster.source === 'proximity';
+  const source: 'route' | 'proximity' = isProximity ? 'proximity' : 'route';
+  const offsetMeters =
+    typeof cluster.offsetMeters === 'number' && Number.isFinite(cluster.offsetMeters)
+      ? Math.max(0, Math.round(cluster.offsetMeters))
+      : null;
+
+  const title = isProximity
+    ? offsetMeters !== null
+      ? `Traffic Light (Nearby ~${offsetMeters}m)`
+      : 'Traffic Light (Nearby)'
+    : 'Traffic Light (On Route)';
+
+  const badgeLabel = isProximity
+    ? offsetMeters !== null
+      ? `Nearby ~${offsetMeters}m`
+      : 'Nearby OSM'
+    : 'On Route';
+
+  const distanceLabel = Number.isFinite(cluster.distanceFromStartMeters)
+    ? `at ${formatDistance(cluster.distanceFromStartMeters)}`
+    : '';
+
+  const nodeSummary = `${cluster.nodeCount} OSM signal node${
+    cluster.nodeCount > 1 ? 's' : ''
+  }`;
+
+  const ariaLabel = `${title}${distanceLabel ? ` ${distanceLabel}` : ''} (${nodeSummary})`;
+
+  return {
+    isProximity,
+    source,
+    title,
+    badgeLabel,
+    distanceLabel,
+    nodeSummary,
+    ariaLabel,
+    offsetMeters,
+  };
+}
+
+export function buildSignalsGeoJson(
+  clusters: TrafficSignalCluster[],
+): GeoJSON.FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: clusters
+      .filter((c) => Number.isFinite(c.lng) && Number.isFinite(c.lat))
+      .map((cluster) => {
+        const info = buildSignalDisplayInfo(cluster);
+        return {
+          type: 'Feature' as const,
+          properties: {
+            id: cluster.id,
+            source: info.source,
+            isProximity: info.isProximity,
+            offsetMeters: info.offsetMeters,
+            distanceFromStartMeters: cluster.distanceFromStartMeters,
+            nodeCount: cluster.nodeCount,
+            tags: cluster.tags,
+            title: info.title,
+            badgeLabel: info.badgeLabel,
+          },
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [cluster.lng, cluster.lat],
+          },
+        };
+      }),
+  };
 }
 
 const ARROW_IMAGE_ID = 'fahrr-direction-arrow';
@@ -327,6 +433,7 @@ export class MapController {
   private container: HTMLElement;
   private map: maplibregl.Map;
   private basemapMode: BasemapMode = 'clean';
+  private colorSchemeOverride: 'light' | 'dark' | null = null;
   private isDark: boolean;
   private waypointMarkers: maplibregl.Marker[] = [];
   private signalMarkers: maplibregl.Marker[] = [];
@@ -371,8 +478,10 @@ export class MapController {
 
   // Bound event listeners for leak-free cleanup
   private readonly onColorSchemeChange = (e: MediaQueryListEvent): void => {
-    if (this.destroyed) return;
-    this.isDark = e.matches;
+    if (this.destroyed || this.colorSchemeOverride !== null) return;
+    const nextDark = resolveColorSchemeIsDark(null, e.matches);
+    if (nextDark === this.isDark) return;
+    this.isDark = nextDark;
     if (this.basemapMode === 'clean') {
       this.applyStyle();
     }
@@ -499,7 +608,11 @@ export class MapController {
     this.callbacks = callbacks;
     this.colorSchemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
     this.reducedMotionMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
-    this.isDark = this.colorSchemeMedia.matches;
+    this.colorSchemeOverride = readMetaColorSchemeOverride();
+    this.isDark = resolveColorSchemeIsDark(
+      this.colorSchemeOverride,
+      this.colorSchemeMedia.matches,
+    );
 
     this.map = new maplibregl.Map({
       container,
@@ -646,6 +759,21 @@ export class MapController {
     if (this.destroyed || this.basemapMode === mode) return;
     this.basemapMode = mode;
     this.applyStyle();
+  }
+
+  public setColorScheme(resolvedScheme: 'light' | 'dark' | 'system'): void {
+    if (this.destroyed) return;
+    this.colorSchemeOverride =
+      resolvedScheme === 'system' ? null : resolvedScheme;
+    const nextDark = resolveColorSchemeIsDark(
+      this.colorSchemeOverride,
+      this.colorSchemeMedia.matches,
+    );
+    if (nextDark === this.isDark) return;
+    this.isDark = nextDark;
+    if (this.basemapMode === 'clean') {
+      this.applyStyle();
+    }
   }
 
   public setShowSignals(show: boolean): void {
@@ -1570,32 +1698,39 @@ export class MapController {
     for (const cluster of activeRoute.trafficLightJunctions) {
       if (!Number.isFinite(cluster.lng) || !Number.isFinite(cluster.lat)) continue;
 
+      const info = buildSignalDisplayInfo(cluster);
       const el = document.createElement('button');
       el.type = 'button';
-      el.className = 'signal-marker';
-      el.innerHTML = iconSvg('traffic-light', 13);
-
-      const nodeSummary = `${cluster.nodeCount} OSM signal node${
-        cluster.nodeCount > 1 ? 's' : ''
+      el.className = `signal-marker ${
+        info.isProximity ? 'signal-marker--proximity' : 'signal-marker--route'
       }`;
-      const distLabel = Number.isFinite(cluster.distanceFromStartMeters)
-        ? ` at ${formatDistance(cluster.distanceFromStartMeters)}`
-        : '';
-      const ariaLabel = `Traffic light crossing${distLabel} (${nodeSummary})`;
-      el.title = ariaLabel;
-      el.setAttribute('aria-label', ariaLabel);
+      el.dataset['source'] = info.source;
+      el.innerHTML = iconSvg('traffic-light', 14);
+      el.title = info.ariaLabel;
+      el.setAttribute('aria-label', info.ariaLabel);
 
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
         this.closeContextMenu(false);
         this.dismissActivePopup();
-        this.activePopup = new maplibregl.Popup({ closeButton: true, maxWidth: '250px' })
+        const badgeIcon = info.isProximity ? iconSvg('radar', 11) : '';
+        const badgeClass = info.isProximity
+          ? 'popup-signal-badge--proximity'
+          : 'popup-signal-badge--route';
+        const metaParts = [
+          info.distanceLabel ? `${info.distanceLabel}` : '',
+          `${info.nodeSummary} clustered`,
+          cluster.tags ? cluster.tags : '',
+        ].filter(Boolean);
+
+        this.activePopup = new maplibregl.Popup({ closeButton: true, maxWidth: '270px' })
           .setLngLat([cluster.lng, cluster.lat])
           .setHTML(
-            `<div class="popup-title">Traffic light crossing${escapeHtml(distLabel)}</div>` +
-              `<div class="popup-tags">${escapeHtml(nodeSummary)} clustered${
-                cluster.tags ? ` · ${escapeHtml(cluster.tags)}` : ''
-              }</div>`,
+            `<div class="popup-signal-header">` +
+              `<span class="popup-title" style="padding-inline-end:0">${escapeHtml(info.title)}</span>` +
+              `<span class="popup-signal-badge ${badgeClass}">${badgeIcon}${escapeHtml(info.badgeLabel)}</span>` +
+            `</div>` +
+            `<div class="popup-tags">${escapeHtml(metaParts.join(' · '))}</div>`,
           )
           .addTo(this.map);
 

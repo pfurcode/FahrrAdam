@@ -31,7 +31,10 @@ describe('urlState', () => {
 
     expect(decoded).not.toBeNull();
     expect(decoded?.waypoints).toHaveLength(2);
-    expect(decoded?.prefs).toEqual(DEFAULT_PREFS);
+    expect(decoded?.prefs).toEqual({
+      ...DEFAULT_PREFS,
+      travelMode: 'bike',
+    });
   });
 
   it('rejects empty coordinate pairs (?pts=,) and out-of-range coordinates', () => {
@@ -56,6 +59,7 @@ describe('urlState', () => {
       { id: 'wp-2', lat: 53.5528, lng: 9.9325, label: 'Café | Bar & Grill' },
     ];
     const prefs: RoutingPrefs = {
+      travelMode: 'bike',
       cobblestoneAversion: 60,
       trafficLightAversion: 35,
       avoidPavingStones: false,
@@ -98,8 +102,48 @@ describe('urlState', () => {
     expect(prefOnly?.waypoints).toEqual([]);
     expect(prefOnly?.prefs).toEqual({
       ...DEFAULT_PREFS,
+      travelMode: 'bike',
       cobblestoneAversion: 90,
     });
+  });
+
+  it('encodes and decodes travelMode (mode=walk and mode=bike) and supports mode-only URLs', () => {
+    const waypoints: Waypoint[] = [
+      { id: 'wp-1', lat: 53.5504, lng: 9.9924, label: 'Start' },
+      { id: 'wp-2', lat: 53.5528, lng: 9.9325, label: 'End' },
+    ];
+
+    const walkUrl = encodeStateToUrl(
+      waypoints,
+      { ...DEFAULT_PREFS, travelMode: 'walk' },
+      'https://fahrradam.app/',
+    );
+    expect(new URL(walkUrl).searchParams.get('mode')).toBe('walk');
+    const decodedWalk = decodeStateFromSearch(new URL(walkUrl).search);
+    expect(decodedWalk?.prefs.travelMode).toBe('walk');
+
+    const bikeUrl = encodeStateToUrl(
+      waypoints,
+      { ...DEFAULT_PREFS, travelMode: 'bike' },
+      'https://fahrradam.app/',
+    );
+    expect(new URL(bikeUrl).searchParams.get('mode')).toBe('bike');
+    const decodedBike = decodeStateFromSearch(new URL(bikeUrl).search);
+    expect(decodedBike?.prefs.travelMode).toBe('bike');
+
+    // Mode-only URL triggers hasPrefParams
+    const modeOnly = decodeStateFromSearch('?mode=walk');
+    expect(modeOnly).not.toBeNull();
+    expect(modeOnly?.waypoints).toEqual([]);
+    expect(modeOnly?.prefs).toEqual({
+      ...DEFAULT_PREFS,
+      travelMode: 'walk',
+    });
+
+    // Unknown mode falls back to 'bike'
+    const invalidMode = decodeStateFromSearch('?mode=scooter');
+    expect(invalidMode).not.toBeNull();
+    expect(invalidMode?.prefs.travelMode).toBe('bike');
   });
 
   it('never emits NaN when encoding NaN preferences and falls back to DEFAULT_PREFS', () => {

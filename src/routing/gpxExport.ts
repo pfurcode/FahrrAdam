@@ -60,6 +60,8 @@ export function buildGpxString(
   waypoints: Waypoint[],
   options?: ExportOptions,
 ): string {
+  const travelMode = route.travelMode === 'walk' ? 'walk' : 'bike';
+  const gpxType = travelMode === 'walk' ? 'walking' : 'cycling';
   const fromLabel = waypoints[0]?.label ?? 'Start';
   const toLabel = waypoints[waypoints.length - 1]?.label ?? 'Destination';
   const trackName = `${route.name}: ${fromLabel} to ${toLabel}`;
@@ -100,19 +102,46 @@ export function buildGpxString(
           )
       : [];
 
-  const allWpts = [...routeWpts, ...turnWpts].join('\n');
+  const signalWpts =
+    options?.includeTrafficSignals && route.trafficLightJunctions.length > 0
+      ? route.trafficLightJunctions
+          .filter((s) => Number.isFinite(s.lng) && Number.isFinite(s.lat))
+          .map((s, idx) => {
+            const safeDist = Number.isFinite(s.distanceFromStartMeters)
+              ? s.distanceFromStartMeters
+              : 0;
+            const km = (safeDist / 1000).toFixed(2);
+            const sourceDesc =
+              s.source === 'proximity'
+                ? typeof s.offsetMeters === 'number' && Number.isFinite(s.offsetMeters)
+                  ? `nearby proximity (${Math.round(s.offsetMeters)} m offset)`
+                  : 'nearby proximity'
+                : 'direct on route';
+            const wptName = `Traffic Light ${idx + 1}`;
+            const wptDesc = `${km} km — ${sourceDesc}${s.tags ? ` (${s.tags})` : ''}`;
+            return `  <wpt lat="${s.lat.toFixed(6)}" lon="${s.lng.toFixed(6)}"><name>${escapeXml(
+              wptName,
+            )}</name><desc>${escapeXml(
+              wptDesc,
+            )}</desc><sym>Traffic Light</sym><type>traffic_signal</type></wpt>`;
+          })
+      : [];
+
+  const allWpts = [...routeWpts, ...turnWpts, ...signalWpts].join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="FahrrAdam (OpenStreetMap + BRouter)" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata>
     <name>${escapeXml(trackName)}</name>
     <desc>${escapeXml(desc)}</desc>
+    <type>${gpxType}</type>
     <time>${new Date().toISOString()}</time>
   </metadata>
 ${allWpts}
   <trk>
     <name>${escapeXml(trackName)}</name>
     <desc>${escapeXml(desc)}</desc>
+    <type>${gpxType}</type>
     <trkseg>
 ${trkpts}
     </trkseg>
@@ -134,7 +163,11 @@ export function downloadGpx(
 export function buildGeoJsonString(
   route: AnalyzedRoute,
   waypoints: Waypoint[],
+  options?: ExportOptions,
 ): string {
+  const travelMode = route.travelMode === 'walk' ? 'walk' : 'bike';
+  const includeSignals = options?.includeTrafficSignals ?? true;
+
   const routeCoords3D: Array<[number, number] | [number, number, number]> =
     route.coordinates
       .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat))
@@ -153,6 +186,7 @@ export function buildGeoJsonString(
               featureType: 'route',
               routeId: route.id,
               routeName: route.name,
+              travelMode,
               distanceMeters: route.distanceMeters,
               durationSeconds: route.durationSeconds,
               ascendMeters: route.ascendMeters,
@@ -196,22 +230,28 @@ export function buildGeoJsonString(
       },
     }));
 
-  const signalFeatures = route.trafficLightJunctions
-    .filter((s) => Number.isFinite(s.lng) && Number.isFinite(s.lat))
-    .map((s) => ({
-      type: 'Feature' as const,
-      properties: {
-        featureType: 'traffic_signal',
-        id: s.id,
-        nodeCount: s.nodeCount,
-        distanceFromStartMeters: s.distanceFromStartMeters,
-        tags: s.tags,
-      },
-      geometry: {
-        type: 'Point' as const,
-        coordinates: [s.lng, s.lat] as [number, number],
-      },
-    }));
+  const signalFeatures = includeSignals
+    ? route.trafficLightJunctions
+        .filter((s) => Number.isFinite(s.lng) && Number.isFinite(s.lat))
+        .map((s) => ({
+          type: 'Feature' as const,
+          properties: {
+            featureType: 'traffic_signal',
+            id: s.id,
+            nodeCount: s.nodeCount,
+            distanceFromStartMeters: s.distanceFromStartMeters,
+            tags: s.tags,
+            source: s.source ?? 'route',
+            ...(typeof s.offsetMeters === 'number' && Number.isFinite(s.offsetMeters)
+              ? { offsetMeters: s.offsetMeters }
+              : {}),
+          },
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [s.lng, s.lat] as [number, number],
+          },
+        }))
+    : [];
 
   const turnFeatures = route.turnInstructions
     .filter((t) => Number.isFinite(t.lng) && Number.isFinite(t.lat))
@@ -263,6 +303,7 @@ export function buildGeoJsonString(
       generatedAt: new Date().toISOString(),
       routeId: route.id,
       routeName: route.name,
+      travelMode,
       distanceMeters: route.distanceMeters,
       durationSeconds: route.durationSeconds,
       ascendMeters: route.ascendMeters,
@@ -284,8 +325,12 @@ export function buildGeoJsonString(
   return JSON.stringify(collection, null, 2);
 }
 
-export function downloadGeoJson(route: AnalyzedRoute, waypoints: Waypoint[]): void {
-  const json = buildGeoJsonString(route, waypoints);
+export function downloadGeoJson(
+  route: AnalyzedRoute,
+  waypoints: Waypoint[],
+  options?: ExportOptions,
+): void {
+  const json = buildGeoJsonString(route, waypoints, options);
   const filename = buildFilename(waypoints, 'geojson');
   triggerDownload(json, 'application/geo+json', filename);
 }

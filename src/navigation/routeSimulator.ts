@@ -1,12 +1,17 @@
-import type { AnalyzedRoute } from '../types';
+import type { AnalyzedRoute, TravelMode } from '../types';
 import {
   buildCumulativeDistances,
   interpolatePointAtDistance,
 } from './navigationEngine';
 import type { NavigationPositionInput, SimulationSpeed } from './types';
 
-export const BASE_CYCLING_SPEED_MPS = 5.0; // 18 km/h
+export const BASE_CYCLING_SPEED_MPS = 5.2; // ~18.7 km/h
+export const BASE_WALKING_SPEED_MPS = 1.4; // ~5.0 km/h
 const MAX_FRAME_DT_MS = 250;
+
+export function getBaseSpeedForMode(mode?: TravelMode): number {
+  return mode === 'walk' ? BASE_WALKING_SPEED_MPS : BASE_CYCLING_SPEED_MPS;
+}
 
 export interface RouteSimulatorOptions {
   route: AnalyzedRoute;
@@ -51,9 +56,13 @@ export class RouteSimulator {
       Number.isFinite(options.baseSpeedMps) &&
       options.baseSpeedMps > 0
         ? options.baseSpeedMps
-        : BASE_CYCLING_SPEED_MPS;
+        : getBaseSpeedForMode(options.route.travelMode);
     this.onTick = options.onTick;
     this.onFinish = options.onFinish;
+  }
+
+  getBaseSpeedMps(): number {
+    return this.baseSpeedMps;
   }
 
   start(): void {

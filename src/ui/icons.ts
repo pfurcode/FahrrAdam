@@ -40,6 +40,11 @@ export type IconName =
   | 'pin'
   | 'refresh'
   | 'bike'
+  | 'walk'
+  | 'moon'
+  | 'monitor'
+  | 'repeat'
+  | 'radar'
   | 'recenter'
   | 'arrow-up-right'
   | 'clock';
@@ -117,6 +122,16 @@ const ICON_PATHS: Record<IconName, string> = {
     '<path d="M20 12a8 8 0 1 1-2.35-5.65L20 8.5"/><polyline points="20 3.5 20 8.5 15 8.5"/>',
   bike:
     '<circle cx="6" cy="16.5" r="3.5"/><circle cx="18" cy="16.5" r="3.5"/><path d="M6 16.5l4.2-7.5h4.3l3.5 7.5"/><path d="M10.2 9l1.8 7.5h6"/><path d="M13.5 6.5h2.8"/>',
+  walk:
+    '<circle cx="13" cy="4.5" r="1.8" fill="currentColor" stroke="none"/><path d="M9.5 11.2 12.2 8.5l2.6 2.2 2.7 1"/><path d="M12.2 8.5 11 14.2l3.8 2.8.7 4"/><path d="M11 14.2 8.2 21"/>',
+  moon:
+    '<path d="M20.4 14.6A8.4 8.4 0 0 1 9.4 3.6a8.6 8.6 0 1 0 11 11Z"/>',
+  monitor:
+    '<rect x="3" y="4" width="18" height="12.5" rx="2"/><line x1="8.5" y1="20" x2="15.5" y2="20"/><line x1="12" y1="16.5" x2="12" y2="20"/>',
+  repeat:
+    '<polyline points="17 2.5 20.5 6 17 9.5"/><path d="M3.5 11V9a3 3 0 0 1 3-3h14"/><polyline points="7 21.5 3.5 18 7 14.5"/><path d="M20.5 13v2a3 3 0 0 1-3 3h-14"/>',
+  radar:
+    '<circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/>',
   recenter:
     '<circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22"/>',
   'arrow-up-right':

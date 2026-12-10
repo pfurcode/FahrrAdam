@@ -89,11 +89,22 @@ interface SavingsSummary {
   note: string | null;
 }
 
+function formatEta(durationSeconds: number): string {
+  const safeSec = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0;
+  const arrival = new Date(Date.now() + safeSec * 1000);
+  const timeStr = arrival.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `Arrive ~${timeStr}`;
+}
+
 function buildSavingsSummary(
   smooth: AnalyzedRoute,
   standard: AnalyzedRoute,
   prefs: RoutingPrefs,
 ): SavingsSummary {
+  const isWalk = (smooth.travelMode ?? prefs.travelMode) === 'walk';
   const savedCobble = Math.round(
     standard.surfaceStats.cobblestone - smooth.surfaceStats.cobblestone,
   );
@@ -119,12 +130,14 @@ function buildSavingsSummary(
       smooth.trafficLightJunctions.length <= 3
     ) {
       return {
-        headline: 'Already a smooth, low-signal route',
+        headline: isWalk
+          ? 'Already a pleasant, low-signal walk'
+          : 'Already a smooth, low-signal route',
         note: 'Smooth and Standard routes match closely',
       };
     }
     return {
-      headline: 'Balanced urban bike route',
+      headline: isWalk ? 'Balanced urban walk' : 'Balanced urban bike route',
       note: `${formatDistance(smooth.surfaceStats.cobblestone)} cobble · ${smooth.trafficLightJunctions.length} lights`,
     };
   }
@@ -150,19 +163,31 @@ interface ComparisonDom {
   heroEyebrow: HTMLSpanElement;
   savingsHeadline: HTMLParagraphElement;
   savingsNote: HTMLParagraphElement;
+  routeEtaRow: HTMLDivElement;
+  routeEtaTrip: HTMLSpanElement;
+  routeEtaArrive: HTMLSpanElement;
   deltaPills: HTMLDivElement;
   tabSmooth: HTMLButtonElement;
+  tabSmoothName: HTMLSpanElement;
   tabSmoothMetric: HTMLSpanElement;
   tabSmoothSub: HTMLSpanElement;
   tabStandard: HTMLButtonElement;
+  tabStandardName: HTMLSpanElement;
   tabStandardMetric: HTMLSpanElement;
   tabStandardSub: HTMLSpanElement;
+  btnStartNav: HTMLButtonElement;
+  btnStartNavLabel: HTMLSpanElement;
+  btnStartNavMeta: HTMLSpanElement;
   statCobbleBtn: HTMLButtonElement;
   statCobble: HTMLSpanElement;
   statCobbleHint: HTMLSpanElement;
+  statLightsBox: HTMLDivElement;
   statLights: HTMLSpanElement;
+  statLightsProximity: HTMLSpanElement;
+  statSmoothLabel: HTMLSpanElement;
   statSmoothPct: HTMLSpanElement;
   statClimb: HTMLSpanElement;
+  surfaceCardTitle: HTMLHeadingElement;
   surfaceBar: HTMLDivElement;
   barSegments: Map<SurfaceCategory, HTMLSpanElement>;
   legendButtons: Map<
@@ -211,6 +236,8 @@ export class ResultsPanel {
     const prevComparison = this.currentState?.comparison ?? null;
     this.currentState = state;
 
+    const isWalkPref = state.prefs.travelMode === 'walk';
+
     if (state.loading) {
       this.hideComparison();
       this.statusSlot.hidden = false;
@@ -219,8 +246,8 @@ export class ResultsPanel {
           <div class="loading-header">
             <progress aria-label="Calculating route" class="loading-spinner"></progress>
             <div class="loading-copy">
-              <span class="loading-title">Finding the smoothest route…</span>
-              <span class="loading-sub">Comparing surface quality &amp; signals</span>
+              <span class="loading-title">Finding the smoothest ${isWalkPref ? 'walk' : 'ride'}…</span>
+              <span class="loading-sub">Comparing surface quality &amp; nearby signals</span>
             </div>
           </div>
           <div class="skeleton-stack" aria-hidden="true">
@@ -274,7 +301,7 @@ export class ResultsPanel {
         <div class="results-state-card results-state-card--empty">
           <span class="state-icon state-icon--empty" aria-hidden="true">${iconSvg('route', 22)}</span>
           <p class="empty-state-text">
-            Tap the map, search an address, or pick a Hamburg ride to compare routes.
+            Tap the map, search an address, or pick a Hamburg ${isWalkPref ? 'walk' : 'ride'} to compare routes.
           </p>
         </div>
       `;
@@ -291,6 +318,7 @@ export class ResultsPanel {
 
     const { smooth, standard } = state.comparison;
     const active = state.activeRouteId === 'smooth' ? smooth : standard;
+    const isWalk = (active.travelMode ?? state.prefs.travelMode) === 'walk';
     const total = Math.max(1, active.distanceMeters);
 
     // Auto-clear pinned category if the newly active route has 0 m of that category
@@ -301,18 +329,24 @@ export class ResultsPanel {
       this.clearHighlight();
     }
 
-    // 1. Hero Circular Smoothness Gauge + Savings Summary
+    // 1. Hero Circular Smoothness / Walkability Gauge + Savings Summary + ETA
     const score = Math.max(0, Math.min(100, Math.round(active.smoothnessScore)));
     const scoreTone = score >= 75 ? 'good' : score >= 55 ? 'warn' : 'bad';
     const dashOffset = GAUGE_CIRCUMFERENCE * (1 - score / 100);
 
     dom.gauge.className = `score-gauge score-gauge--${scoreTone}`;
-    dom.gauge.setAttribute('aria-label', `Smoothness score ${score} out of 100`);
+    dom.gauge.setAttribute(
+      'aria-label',
+      `${isWalk ? 'Walkability' : 'Smoothness'} score ${score} out of 100`,
+    );
     dom.gaugeArc.style.strokeDashoffset = dashOffset.toFixed(2);
     dom.gaugeValue.textContent = String(score);
 
-    dom.heroEyebrow.textContent =
-      state.activeRouteId === 'smooth'
+    dom.heroEyebrow.textContent = isWalk
+      ? state.activeRouteId === 'smooth'
+        ? 'Smooth Walk'
+        : 'Standard Walk'
+      : state.activeRouteId === 'smooth'
         ? 'FahrrAdam Smooth'
         : 'Standard Bike';
 
@@ -325,9 +359,14 @@ export class ResultsPanel {
       dom.savingsNote.hidden = true;
     }
 
+    dom.routeEtaRow.hidden = false;
+    dom.routeEtaTrip.textContent = `${formatDistance(active.distanceMeters)} · ${formatDuration(active.durationSeconds)}`;
+    dom.routeEtaArrive.textContent = formatEta(active.durationSeconds);
+
     this.renderDeltaPills(dom.deltaPills, smooth, standard);
 
     // 2. Route Selector Cards (in-place updates preserve keyboard focus!)
+    dom.tabSmoothName.textContent = isWalk ? 'Smooth Walk' : 'FahrrAdam Smooth';
     dom.tabSmooth.setAttribute(
       'aria-pressed',
       String(state.activeRouteId === 'smooth'),
@@ -335,6 +374,7 @@ export class ResultsPanel {
     dom.tabSmoothMetric.textContent = `${formatDistance(smooth.distanceMeters)} · ${formatDuration(smooth.durationSeconds)}`;
     dom.tabSmoothSub.textContent = `${Math.round(smooth.surfaceStats.cobblestone)} m cobble · ${smooth.trafficLightJunctions.length} lights`;
 
+    dom.tabStandardName.textContent = isWalk ? 'Standard Walk' : 'Standard Bike';
     dom.tabStandard.setAttribute(
       'aria-pressed',
       String(state.activeRouteId === 'standard'),
@@ -342,7 +382,15 @@ export class ResultsPanel {
     dom.tabStandardMetric.textContent = `${formatDistance(standard.distanceMeters)} · ${formatDuration(standard.durationSeconds)}`;
     dom.tabStandardSub.textContent = `${Math.round(standard.surfaceStats.cobblestone)} m cobble · ${standard.trafficLightJunctions.length} lights`;
 
-    // 3. 4-Tile Ride Metrics Grid
+    // Primary Start Ride / Start Walk CTA
+    dom.btnStartNavLabel.textContent = isWalk ? 'Start Walk' : 'Start Ride';
+    dom.btnStartNavMeta.hidden = false;
+    dom.btnStartNavMeta.textContent = formatDuration(active.durationSeconds);
+    dom.btnStartNav.title = isWalk
+      ? 'Open live turn-by-turn walking navigation & preview (N)'
+      : 'Open live turn-by-turn ride navigation & preview (N)';
+
+    // 3. 4-Tile Metrics Grid
     const cobbleMeters = active.surfaceStats.cobblestone;
     const cobbleClass =
       cobbleMeters < 25
@@ -371,12 +419,27 @@ export class ResultsPanel {
       : 'No cobblestone segments on this route';
     dom.statCobbleHint.hidden = !hasCobble;
 
-    dom.statLights.textContent = String(active.trafficLightJunctions.length);
+    const totalLights = active.trafficLightJunctions.length;
+    const proximityAdded = active.proximitySignalsAdded ?? 0;
+    dom.statLights.textContent = String(totalLights);
+    if (proximityAdded > 0) {
+      dom.statLightsProximity.hidden = false;
+      dom.statLightsProximity.innerHTML = `${iconSvg('radar', 10)}<span>incl. +${proximityAdded} nearby</span>`;
+      dom.statLightsBox.title = `${totalLights} traffic light junction${totalLights === 1 ? '' : 's'} (including ${proximityAdded} detected nearby via OSM proximity)`;
+    } else {
+      dom.statLightsProximity.hidden = true;
+      dom.statLightsProximity.textContent = '';
+      dom.statLightsBox.title = 'Signalized intersections & traffic lights';
+    }
 
+    dom.statSmoothLabel.textContent = isWalk ? 'Footpath' : 'Bikeway';
     dom.statSmoothPct.textContent = `${smoothPct}%`;
     dom.statSmoothPct.className = `stat-value ${smoothPctClass}`;
 
     dom.statClimb.textContent = `+${Math.round(active.ascendMeters)} m`;
+    dom.surfaceCardTitle.textContent = isWalk
+      ? 'Walkability & Surface'
+      : 'Smoothness & Surface';
 
     // 4. Surface Quality Breakdown Card (patched in-place to preserve focus)
     const barSummaryParts: string[] = [];
@@ -747,6 +810,13 @@ export class ResultsPanel {
           <span class="results-hero-eyebrow" data-ref="hero-eyebrow">FahrrAdam Smooth</span>
           <p class="savings-headline" data-ref="savings-headline"></p>
           <p class="savings-note" data-ref="savings-note" hidden></p>
+          <div class="route-eta-row" data-ref="route-eta-row" hidden>
+            <span data-ref="route-eta-trip"></span>
+            <span class="eta-pill">
+              ${iconSvg('clock', 12)}
+              <span data-ref="route-eta-arrive"></span>
+            </span>
+          </div>
           <div class="delta-pills" data-ref="delta-pills" aria-label="Smooth versus Standard deltas"></div>
         </div>
       </div>
@@ -754,7 +824,7 @@ export class ResultsPanel {
       <div class="route-tabs" role="group" aria-label="Choose route to inspect">
         <button type="button" class="route-tab" id="tab-smooth" aria-pressed="true">
           <span class="route-tab-top">
-            <span class="route-tab-name">FahrrAdam Smooth</span>
+            <span class="route-tab-name" data-ref="smooth-name">FahrrAdam Smooth</span>
             <span class="route-tab-check" aria-hidden="true">${iconSvg('check', 11)}</span>
           </span>
           <span class="route-tab-metric" data-ref="smooth-metric"></span>
@@ -763,7 +833,7 @@ export class ResultsPanel {
 
         <button type="button" class="route-tab" id="tab-standard" aria-pressed="false">
           <span class="route-tab-top">
-            <span class="route-tab-name">Standard Bike</span>
+            <span class="route-tab-name" data-ref="standard-name">Standard Bike</span>
             <span class="route-tab-check" aria-hidden="true">${iconSvg('check', 11)}</span>
           </span>
           <span class="route-tab-metric" data-ref="standard-metric"></span>
@@ -778,12 +848,13 @@ export class ResultsPanel {
           id="btn-start-navigation"
           title="Open live turn-by-turn navigation & ride preview (N)"
         >
-          ${iconSvg('navigation', 17, 'btn-start-nav__icon')}
-          <span>Start Turn-by-Turn Navigation</span>
+          ${iconSvg('navigation', 18, 'btn-start-nav__icon')}
+          <span data-ref="start-nav-label">Start Ride</span>
+          <span class="btn-start-nav__meta" data-ref="start-nav-meta" hidden></span>
         </button>
       </div>
 
-      <div class="stats-grid" aria-label="Ride metrics">
+      <div class="stats-grid" aria-label="Route metrics">
         <button type="button" class="stat-box stat-box--action" data-ref="stat-cobble-btn">
           <span class="stat-head">
             <span class="stat-label">Cobble</span>
@@ -792,18 +863,21 @@ export class ResultsPanel {
           <span class="stat-value" data-ref="stat-cobble"></span>
         </button>
 
-        <div class="stat-box" title="Signalized intersections & traffic lights">
+        <div class="stat-box" data-ref="stat-lights-box" title="Signalized intersections & traffic lights">
           <span class="stat-head">
             ${iconSvg('traffic-light', 13, 'stat-head-icon')}
             <span class="stat-label">Lights</span>
           </span>
-          <span class="stat-value" data-ref="stat-lights"></span>
+          <div class="stat-value-row">
+            <span class="stat-value" data-ref="stat-lights"></span>
+            <span class="signal-badge-proximity" data-ref="stat-lights-proximity" hidden></span>
+          </div>
         </div>
 
         <div class="stat-box" title="Percentage of smooth asphalt & concrete surface">
           <span class="stat-head">
             ${iconSvg('gauge', 13, 'stat-head-icon')}
-            <span class="stat-label">Smooth</span>
+            <span class="stat-label" data-ref="stat-smooth-label">Bikeway</span>
           </span>
           <span class="stat-value" data-ref="stat-smooth-pct"></span>
         </div>
@@ -819,7 +893,7 @@ export class ResultsPanel {
 
       <div class="surface-card">
         <div class="surface-card__header">
-          <h3 class="surface-card__title">Surface Quality</h3>
+          <h3 class="surface-card__title" data-ref="surface-card-title">Smoothness &amp; Surface</h3>
           <span class="coverage-pill" data-ref="coverage-note" hidden></span>
         </div>
 
@@ -1005,10 +1079,22 @@ export class ResultsPanel {
       savingsNote: root.querySelector<HTMLParagraphElement>(
         '[data-ref="savings-note"]',
       )!,
+      routeEtaRow: root.querySelector<HTMLDivElement>(
+        '[data-ref="route-eta-row"]',
+      )!,
+      routeEtaTrip: root.querySelector<HTMLSpanElement>(
+        '[data-ref="route-eta-trip"]',
+      )!,
+      routeEtaArrive: root.querySelector<HTMLSpanElement>(
+        '[data-ref="route-eta-arrive"]',
+      )!,
       deltaPills: root.querySelector<HTMLDivElement>(
         '[data-ref="delta-pills"]',
       )!,
       tabSmooth,
+      tabSmoothName: root.querySelector<HTMLSpanElement>(
+        '[data-ref="smooth-name"]',
+      )!,
       tabSmoothMetric: root.querySelector<HTMLSpanElement>(
         '[data-ref="smooth-metric"]',
       )!,
@@ -1016,11 +1102,23 @@ export class ResultsPanel {
         '[data-ref="smooth-sub"]',
       )!,
       tabStandard,
+      tabStandardName: root.querySelector<HTMLSpanElement>(
+        '[data-ref="standard-name"]',
+      )!,
       tabStandardMetric: root.querySelector<HTMLSpanElement>(
         '[data-ref="standard-metric"]',
       )!,
       tabStandardSub: root.querySelector<HTMLSpanElement>(
         '[data-ref="standard-sub"]',
+      )!,
+      btnStartNav: root.querySelector<HTMLButtonElement>(
+        '#btn-start-navigation',
+      )!,
+      btnStartNavLabel: root.querySelector<HTMLSpanElement>(
+        '[data-ref="start-nav-label"]',
+      )!,
+      btnStartNavMeta: root.querySelector<HTMLSpanElement>(
+        '[data-ref="start-nav-meta"]',
       )!,
       statCobbleBtn,
       statCobble: root.querySelector<HTMLSpanElement>(
@@ -1029,14 +1127,26 @@ export class ResultsPanel {
       statCobbleHint: root.querySelector<HTMLSpanElement>(
         '[data-ref="stat-cobble-hint"]',
       )!,
+      statLightsBox: root.querySelector<HTMLDivElement>(
+        '[data-ref="stat-lights-box"]',
+      )!,
       statLights: root.querySelector<HTMLSpanElement>(
         '[data-ref="stat-lights"]',
+      )!,
+      statLightsProximity: root.querySelector<HTMLSpanElement>(
+        '[data-ref="stat-lights-proximity"]',
+      )!,
+      statSmoothLabel: root.querySelector<HTMLSpanElement>(
+        '[data-ref="stat-smooth-label"]',
       )!,
       statSmoothPct: root.querySelector<HTMLSpanElement>(
         '[data-ref="stat-smooth-pct"]',
       )!,
       statClimb: root.querySelector<HTMLSpanElement>(
         '[data-ref="stat-climb"]',
+      )!,
+      surfaceCardTitle: root.querySelector<HTMLHeadingElement>(
+        '[data-ref="surface-card-title"]',
       )!,
       surfaceBar,
       barSegments,

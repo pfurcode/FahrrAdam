@@ -207,4 +207,118 @@ describe('gpxExport', () => {
     );
     expect(waypointFeatures).toHaveLength(2);
   });
+
+  it('includes travelMode in GPX metadata <type> (cycling vs walking) and GeoJSON properties', () => {
+    const bikeRoute = makeSampleRoute({ travelMode: 'bike' });
+    const bikeGpx = buildGpxString(bikeRoute, WAYPOINTS);
+    expect(bikeGpx).toContain('<type>cycling</type>');
+    expect(bikeGpx).not.toContain('<type>walking</type>');
+
+    const walkRoute = makeSampleRoute({ travelMode: 'walk' });
+    const walkGpx = buildGpxString(walkRoute, WAYPOINTS);
+    expect(walkGpx).toContain('<type>walking</type>');
+    expect(walkGpx).not.toContain('<type>cycling</type>');
+
+    const walkGeo = JSON.parse(buildGeoJsonString(walkRoute, WAYPOINTS)) as {
+      metadata: { travelMode: string };
+      features: GeoJSON.Feature[];
+    };
+    expect(walkGeo.metadata.travelMode).toBe('walk');
+    const routeFeat = walkGeo.features.find(
+      (f) => f.properties?.['featureType'] === 'route',
+    );
+    expect(routeFeat?.properties?.['travelMode']).toBe('walk');
+  });
+
+  it('emits traffic signal waypoints in GPX when includeTrafficSignals is true (direct & proximity)', () => {
+    const route = makeSampleRoute({
+      trafficLightJunctions: [
+        {
+          id: 'sig-direct',
+          lng: 9.975,
+          lat: 53.555,
+          nodeCount: 2,
+          distanceFromStartMeters: 1200,
+          tags: 'highway=traffic_signals',
+          source: 'route',
+        },
+        {
+          id: 'sig-prox',
+          lng: 9.968,
+          lat: 53.558,
+          nodeCount: 1,
+          distanceFromStartMeters: 1850,
+          tags: 'highway=traffic_signals',
+          source: 'proximity',
+          offsetMeters: 14.4,
+        },
+      ],
+    });
+
+    const withoutSignals = buildGpxString(route, WAYPOINTS);
+    expect(withoutSignals).not.toContain('<sym>Traffic Light</sym>');
+
+    const withSignals = buildGpxString(route, WAYPOINTS, {
+      includeTrafficSignals: true,
+    });
+    expect(withSignals).toContain('<sym>Traffic Light</sym>');
+    expect(withSignals).toContain('<name>Traffic Light 1</name>');
+    expect(withSignals).toContain('direct on route');
+    expect(withSignals).toContain('<name>Traffic Light 2</name>');
+    expect(withSignals).toContain('nearby proximity (14 m offset)');
+
+    // GeoJSON includes source/offsetMeters and respects includeTrafficSignals: false
+    const geoWithSignals = JSON.parse(
+      buildGeoJsonString(route, WAYPOINTS, { includeTrafficSignals: true }),
+    ) as GeoJSON.FeatureCollection;
+    const signalPts = geoWithSignals.features.filter(
+      (f) => f.properties?.['featureType'] === 'traffic_signal',
+    );
+    expect(signalPts).toHaveLength(2);
+    expect(signalPts[0].properties?.['source']).toBe('route');
+    expect(signalPts[1].properties?.['source']).toBe('proximity');
+    expect(signalPts[1].properties?.['offsetMeters']).toBeCloseTo(14.4, 1);
+
+    const geoWithoutSignals = JSON.parse(
+      buildGeoJsonString(route, WAYPOINTS, { includeTrafficSignals: false }),
+    ) as GeoJSON.FeatureCollection;
+    const omittedPts = geoWithoutSignals.features.filter(
+      (f) => f.properties?.['featureType'] === 'traffic_signal',
+    );
+    expect(omittedPts).toHaveLength(0);
+  });
+
+  it('XML-escapes special characters and strips control chars in proximity signal tags & skips invalid coords', () => {
+    const route = makeSampleRoute({
+      trafficLightJunctions: [
+        {
+          id: 'sig-special',
+          lng: 9.972,
+          lat: 53.556,
+          nodeCount: 1,
+          distanceFromStartMeters: Number.NaN,
+          tags: 'highway=traffic_signals & crossing="marked" <ped> \'A\'\u0000\u0007',
+          source: 'proximity',
+        },
+        {
+          id: 'sig-invalid-coord',
+          lng: Number.NaN,
+          lat: 53.557,
+          nodeCount: 1,
+          distanceFromStartMeters: 500,
+          tags: 'highway=traffic_signals',
+          source: 'proximity',
+          offsetMeters: 8,
+        },
+      ],
+    });
+
+    const xml = buildGpxString(route, WAYPOINTS, { includeTrafficSignals: true });
+    expect(xml).toContain('0.00 km — nearby proximity');
+    expect(xml).toContain('&amp; crossing=&quot;marked&quot; &lt;ped&gt; &apos;A&apos;');
+    expect(xml).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/);
+    expect(xml).not.toContain('NaN');
+    expect(xml).toContain('<name>Traffic Light 1</name>');
+    expect(xml).not.toContain('<name>Traffic Light 2</name>');
+  });
 });

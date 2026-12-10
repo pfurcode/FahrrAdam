@@ -18,7 +18,7 @@ export class HelpDialog {
             <img class="help-brand-icon" src="./icon.svg" alt="" width="28" height="28" />
             <div>
               <h1 id="help-dialog-title" class="help-dialog-title">About FahrrAdam</h1>
-              <p class="help-dialog-subtitle">Smoothness scoring, OSM tags &amp; shortcuts</p>
+              <p class="help-dialog-subtitle">Bike &amp; walk routing, nearby signals &amp; shortcuts</p>
             </div>
           </div>
           <form method="dialog">
@@ -38,13 +38,26 @@ export class HelpDialog {
           <section class="help-card">
             <h2 class="help-section-title">
               ${iconSvg('gauge', 15)}
-              <span>Smoothness Scoring (0–100)</span>
+              <span>Bike &amp; Pedestrian Scoring (0–100)</span>
             </h2>
             <p class="help-text">
-              Every route is analyzed segment-by-segment using live OpenStreetMap tags returned by BRouter.
-              The score penalizes cobblestones &amp; sett (<em>Kopfsteinpflaster</em>), rough smoothness,
-              unpaved gravel/dirt, concrete pavers when avoided, and clustered traffic-light intersections
-              (signals within 35 m are grouped into one junction).
+              Switch effortlessly between <strong>Bike</strong> and <strong>Walk</strong> modes. Every route is
+              analyzed segment-by-segment using live OpenStreetMap tags returned by BRouter—scoring smoothness
+              and walkability by penalizing cobblestones &amp; sett (<em>Kopfsteinpflaster</em>), rough surfaces,
+              unpaved tracks, concrete pavers when avoided, and signalized intersections.
+            </p>
+          </section>
+
+          <section class="help-card">
+            <h2 class="help-section-title">
+              ${iconSvg('radar', 15)}
+              <span>Nearby OSM Traffic Light Detection</span>
+            </h2>
+            <p class="help-text">
+              Dedicated bike paths and sidewalks often run parallel to the main road where OpenStreetMap places
+              <code>highway=traffic_signals</code> nodes. FahrrAdam combines direct on-route signal nodes with a
+              <strong>nearby OSM proximity check</strong> and clusters junctions within 35&nbsp;m—marking
+              proximity-detected lights with an amber ring on the map and an <em>incl. +N nearby</em> badge.
             </p>
           </section>
 
@@ -67,7 +80,7 @@ export class HelpDialog {
               </li>
               <li>
                 <span class="help-priority-num" aria-hidden="true">3</span>
-                <span><code>smoothness</code> — refines ride feel (<code>good</code>, <code>bad</code>, <code>very_bad</code>, <code>horrible</code>)</span>
+                <span><code>smoothness</code> — refines ride &amp; walk feel (<code>good</code>, <code>bad</code>, <code>very_bad</code>, <code>horrible</code>)</span>
               </li>
             </ol>
           </section>
@@ -80,11 +93,11 @@ export class HelpDialog {
             <dl class="shortcuts-list">
               <div class="shortcut-row">
                 <dt><kbd>S</kbd></dt>
-                <dd>Swap start &amp; destination</dd>
+                <dd>Swap / reverse start &amp; destination</dd>
               </div>
               <div class="shortcut-row">
                 <dt><kbd>1</kbd> <span class="shortcut-sep">/</span> <kbd>2</kbd></dt>
-                <dd>Switch between Smooth and Standard Bike</dd>
+                <dd>Switch between Smooth and Standard route</dd>
               </div>
               <div class="shortcut-row">
                 <dt><kbd>N</kbd></dt>
@@ -111,15 +124,15 @@ export class HelpDialog {
 
           <section class="help-card">
             <h2 class="help-section-title">
-              ${iconSvg('bike', 15)}
-              <span>Map &amp; Navigation Tips</span>
+              ${iconSvg('navigation', 15)}
+              <span>On-Bike Navigation &amp; Planning Tips</span>
             </h2>
             <ul class="help-tips-list">
-              <li>Tap, right-click, or long-press anywhere on the map to set Start, Via, or Destination.</li>
-              <li>Drag <strong>A</strong>, <strong>B</strong>, or via markers to fine-tune your path.</li>
-              <li>Tap any colored route segment to inspect raw OSM tags, or tap a surface legend item to jump to those stretches.</li>
-              <li>Scrub the elevation profile or tap any turn-by-turn cue to preview that spot on the map.</li>
-              <li>Tap <strong>Go</strong> (or press <kbd>N</kbd>) for full-screen GPS guidance, voice cues, cobblestone alerts, or a ride simulation.</li>
+              <li>Use <strong>From GPS</strong>, <strong>Reverse</strong>, and <strong>Round Trip</strong> chips in the Route tab for one-tap planning on the go.</li>
+              <li>Tap, right-click, or long-press anywhere on the map to set Start, Via, or Destination, or drag markers to fine-tune.</li>
+              <li>Tap any colored route segment or traffic-light marker to inspect OSM tags and proximity offsets.</li>
+              <li>Tap <strong>Start Ride</strong> / <strong>Start Walk</strong> (or press <kbd>N</kbd>) for full-screen GPS turn-by-turn guidance, voice cues, cobblestone alerts, screen wake lock, or a live simulation.</li>
+              <li>Switch between <strong>System</strong>, <strong>Light</strong>, and <strong>Dark</strong> appearance in the Ride Feel tab for bright-sunlight or night-ride legibility.</li>
             </ul>
           </section>
         </div>

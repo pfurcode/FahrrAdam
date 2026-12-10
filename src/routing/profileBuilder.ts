@@ -1,6 +1,7 @@
-import type { RoutingPrefs } from '../types';
+import type { RoutingPrefs, TravelMode } from '../types';
 
 export const DEFAULT_PREFS: RoutingPrefs = {
+  travelMode: 'bike',
   cobblestoneAversion: 85,
   trafficLightAversion: 70,
   avoidPavingStones: true,
@@ -13,11 +14,17 @@ function sanitizePercent(value: number, fallback: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
+function sanitizeTravelMode(mode?: TravelMode): TravelMode {
+  return mode === 'walk' ? 'walk' : 'bike';
+}
+
 /**
- * Returns a sanitized copy of RoutingPrefs with finite, clamped [0, 100] sliders.
+ * Returns a sanitized copy of RoutingPrefs with finite, clamped [0, 100] sliders
+ * and a normalized travelMode ('bike' | 'walk').
  */
-export function sanitizePrefs(prefs: RoutingPrefs): RoutingPrefs {
+export function sanitizePrefs(prefs: RoutingPrefs): RoutingPrefs & { travelMode: TravelMode } {
   return {
+    travelMode: sanitizeTravelMode(prefs.travelMode),
     cobblestoneAversion: sanitizePercent(
       prefs.cobblestoneAversion,
       DEFAULT_PREFS.cobblestoneAversion,
@@ -80,13 +87,14 @@ export function computeProfileWeights(prefs: RoutingPrefs) {
 }
 
 /**
- * Generates a complete, valid BRouter (.brf) profile tuned for FahrrAdam.
+ * Generates a BRouter (.brf) bicycle profile tuned for FahrrAdam.
  * Based on BRouter's fastbike access/oneway/highway rules with custom
  * surface smoothness & traffic-signal node penalties.
  */
-export function buildFahrrAdamProfile(prefs: RoutingPrefs): string {
+export function buildBikeProfile(prefs: RoutingPrefs): string {
   const safe = sanitizePrefs(prefs);
   const w = computeProfileWeights(safe);
+  const waySignalCost = Math.round(w.trafficSignalCost * 0.5);
 
   return `# FahrrAdam Smooth Bike Profile (generated)
 # Cobblestone aversion: ${safe.cobblestoneAversion}%, Traffic light aversion: ${safe.trafficLightAversion}%
@@ -163,8 +171,8 @@ assign ispaved = or is_smooth_surface or surface=paved|paving_stones|sett smooth
 assign isunpaved = or is_unpaved_surface and ( not ispaved ) ( not and surface= smoothness= )
 
 assign turncost = if junction=roundabout then 0 else 65
-assign initialclassifier = if route=ferry then 1 else 0
-assign initialcost = switch route=ferry 8000 0
+assign initialclassifier = if route=ferry then 1 else if crossing=traffic_signals then 2 else 0
+assign initialcost = if route=ferry then 8000 else if crossing=traffic_signals then ${waySignalCost} else 0
 
 assign defaultaccess
        switch access=
@@ -327,8 +335,8 @@ assign classifiermask add          isbadoneway
                       add multiply islinktype     8
                           multiply isgoodforcars 16
 
-# Ensure smoothness and cycleway:surface tags appear in GeoJSON messages for route analysis
-assign dummyUsage = or smoothness= cycleway:surface=
+# Ensure smoothness, cycleway:surface, and crossing=traffic_signals appear in GeoJSON messages
+assign dummyUsage = or smoothness= or cycleway:surface= crossing=traffic_signals
 
 ---context:node
 
@@ -361,7 +369,8 @@ assign footaccess
 
 assign is_signal =
        or highway=traffic_signals
-          and highway=crossing crossing=traffic_signals
+          or ( and highway=crossing crossing=traffic_signals )
+             crossing=traffic_signals
 
 assign initialcost
        add ( if is_signal then ${w.trafficSignalCost} else 0 )
@@ -373,10 +382,240 @@ assign initialcost
 `;
 }
 
+/**
+ * Generates a BRouter (.brf) pedestrian / walking profile tuned for FahrrAdam.
+ * Supports step-free / stroller walking, smooth surface preference, quiet streets/parks,
+ * and traffic-signal avoidance without bicycle one-way or car turn restrictions.
+ */
+export function buildPedestrianProfile(prefs: RoutingPrefs): string {
+  const safe = sanitizePrefs(prefs);
+  const w = computeProfileWeights(safe);
+  // Walking speed is ~4x slower than cycling, so scale virtual-meter signal detour
+  // cost to ~35% of bike cost to avoid excessive multi-kilometer walking detours.
+  const walkSignalCost = Math.round(w.trafficSignalCost * 0.35);
+  const waySignalCost = Math.round(walkSignalCost * 0.5);
+
+  return `# FahrrAdam Smooth Pedestrian Profile (generated)
+# Cobblestone aversion: ${safe.cobblestoneAversion}%, Traffic light aversion: ${safe.trafficLightAversion}%
+# Avoid paving stones: ${safe.avoidPavingStones}, Quiet streets: ${safe.preferQuietStreets}, Allow steps: ${safe.allowSteps}
+
+---context:global
+
+assign validForFoot = true
+assign allow_steps = ${w.allowSteps ? 'true' : 'false'}
+assign consider_traffic = ${w.considerTraffic}
+
+assign downhillcost = 15
+assign downhillcutoff = 4
+assign uphillcost = 35
+assign uphillcutoff = 4
+
+assign totalMass = 80
+assign maxSpeed = 6
+assign S_C_x = 0.5
+assign C_r = 0.01
+assign bikerPower = 60
+
+assign turnInstructionMode = 3
+assign turnInstructionCatchingRange = 20
+assign turnInstructionRoundabouts = true
+assign considerTurnRestrictions = false
+assign correctMisplacedViaPoints = false
+assign processUnusedTags = false
+
+---context:way
+
+# Categorize surface using canonical BRouter lookups.dat values
+assign is_cobblestone = surface=cobblestone|stone|pebblestone|grass_paver
+assign is_sett = surface=sett
+assign is_paving_stones = surface=paving_stones
+assign is_unpaved_surface = surface=unpaved|gravel|fine_gravel|compacted|ground|dirt|earth|grass|sand|mud|clay|rock|wood
+assign is_smooth_surface = surface=asphalt|concrete
+
+assign is_very_rough_smoothness = smoothness=bad|very_bad|horrible|very_horrible|impassable|rough|poor
+assign is_intermediate_smoothness = smoothness=intermediate|medium
+
+assign surface_penalty =
+  if is_cobblestone then ${w.cobblePenalty}
+  else if is_sett then ${w.settPenalty}
+  else if is_unpaved_surface then ${w.unpavedPenalty}
+  else if is_paving_stones then ${w.pavingStonesPenalty}
+  else 0
+
+assign smoothness_penalty =
+  if is_very_rough_smoothness then ${w.badSmoothnessPenalty}
+  else if is_intermediate_smoothness then ${w.intermediateSmoothnessPenalty}
+  else 0
+
+# Mild preference for confirmed smooth asphalt/concrete scaled with cobblestone aversion
+assign confirmed_smooth_bonus = if is_smooth_surface then 0 else ${w.confirmedSmoothBonus}
+
+assign ispaved = or is_smooth_surface or surface=paved|paving_stones|sett smoothness=excellent|good|very_good
+
+assign turncost = if junction=roundabout then 0 else 15
+assign initialclassifier = if route=ferry then 1 else if crossing=traffic_signals then 2 else 0
+assign initialcost = if route=ferry then 8000 else if crossing=traffic_signals then ${waySignalCost} else 0
+
+assign foot_explicit_yes = foot=yes|designated|permissive
+
+assign defaultaccess =
+  if access= then
+    (
+      if motorroad=yes then false
+      else if highway=motorway|motorway_link then false
+      else if highway=trunk|trunk_link then false
+      else true
+    )
+  else if or access=private access=no then false
+  else true
+
+assign footaccess =
+  if foot= then defaultaccess
+  else if foot_explicit_yes then true
+  else if foot=no|private|use_sidepath then false
+  else defaultaccess
+
+assign accesspenalty =
+  if footaccess then 0
+  else if foot=use_sidepath then 50
+  else 10000
+
+assign has_sidewalk = sidewalk=yes|both|left|right|separate
+assign no_sidewalk = sidewalk=no|none
+assign isresidentialorliving = or highway=residential|living_street living_street=yes
+
+# Prefer parks, footways, and quiet residential streets over high-traffic arterials
+assign trafficpenalty =
+  if not consider_traffic then 0
+  else if highway=footway|pedestrian|path|corridor then 0
+  else if isresidentialorliving then 0
+  else
+  if   estimated_traffic_class=|1|2 then 0
+  else if estimated_traffic_class=3 then multiply 0.45 consider_traffic
+  else if estimated_traffic_class=4 then multiply 0.90 consider_traffic
+  else if estimated_traffic_class=5 then multiply 1.50 consider_traffic
+  else if estimated_traffic_class=6|7 then multiply 2.20 consider_traffic
+  else 0
+
+assign base_highway_cost =
+  switch highway=motorway|motorway_link              10000
+  switch highway=trunk|trunk_link                    switch foot_explicit_yes 4.0 10000
+  switch highway=steps                               switch allow_steps 1.6 10000
+  switch highway=elevator                            1.5
+  switch route=ferry                                 5.67
+  switch highway=footway                             switch footway=crossing 1.05 1.0
+  switch highway=pedestrian                          1.0
+  switch highway=corridor                            1.15
+  switch isresidentialorliving                       1.08
+  switch highway=path                                switch foot_explicit_yes 1.0 switch ispaved 1.05 1.35
+  switch highway=unclassified                        1.2
+  switch highway=service                             1.22
+  switch highway=tertiary|tertiary_link              switch has_sidewalk 1.25 switch no_sidewalk 2.2 1.38
+  switch highway=secondary|secondary_link            switch has_sidewalk 1.40 switch no_sidewalk 3.5 1.75
+  switch highway=primary|primary_link                switch has_sidewalk 1.60 switch no_sidewalk 6.0 2.50
+  switch highway=cycleway                            switch foot_explicit_yes 1.15 4.5
+  switch highway=bridleway                           switch foot_explicit_yes 1.35 3.0
+  switch or highway=track highway=road
+    switch tracktype=grade1 1.08
+    switch tracktype=grade2 1.35
+    switch tracktype=grade3 1.9
+    switch tracktype=grade4 2.8
+    switch tracktype=grade5 4.0
+    switch ispaved 1.12 1.55
+  4.0
+
+assign costfactor
+  switch and highway= not route=ferry  10000
+  switch or highway=proposed highway=abandoned 10000
+  switch highway=construction 10000
+  min 9999
+  add accesspenalty
+  add trafficpenalty
+  add surface_penalty
+  add smoothness_penalty
+  add confirmed_smooth_bonus
+  base_highway_cost
+
+assign priorityclassifier =
+  if      ( highway=motorway                         ) then 30
+  else if ( highway=motorway_link                    ) then 29
+  else if ( highway=trunk                            ) then 28
+  else if ( highway=trunk_link                       ) then 27
+  else if ( highway=primary                          ) then 26
+  else if ( highway=primary_link                     ) then 25
+  else if ( highway=secondary                        ) then 24
+  else if ( highway=secondary_link                   ) then 23
+  else if ( highway=tertiary                         ) then 22
+  else if ( highway=tertiary_link                    ) then 21
+  else if ( highway=unclassified                     ) then 20
+  else if ( isresidentialorliving                    ) then 8
+  else if ( highway=pedestrian                       ) then 8
+  else if ( highway=footway                          ) then 6
+  else if ( highway=service                          ) then 6
+  else if ( highway=path                             ) then 5
+  else if ( highway=track                            ) then if tracktype=grade1 then 6 else 4
+  else if ( highway=cycleway|bridleway|road          ) then 4
+  else if ( highway=steps|corridor|elevator          ) then 3
+  else 0
+
+assign isroundabout = junction=roundabout
+assign islinktype = highway=motorway_link|trunk_link|primary_link|secondary_link|tertiary_link
+assign isgoodforcars = if greater priorityclassifier 8 then true else false
+
+assign classifiermask add multiply isroundabout   4
+                      add multiply islinktype     8
+                          multiply isgoodforcars 16
+
+# Ensure smoothness, surface, and crossing=traffic_signals appear in GeoJSON messages
+assign dummyUsage = or smoothness= or surface= crossing=traffic_signals
+
+---context:node
+
+assign defaultaccess
+       switch access=
+              1
+              switch or access=private access=no
+                     0
+                     1
+
+assign footaccess
+       switch foot=
+              defaultaccess
+              switch foot=yes|designated|permissive
+                     1
+                     switch or foot=private foot=no
+                            0
+                            defaultaccess
+
+assign is_signal =
+       or highway=traffic_signals
+          or ( and highway=crossing crossing=traffic_signals )
+             crossing=traffic_signals
+
+assign initialcost
+       add ( if is_signal then ${walkSignalCost} else 0 )
+       switch footaccess
+              0
+              1000000
+`;
+}
+
+/**
+ * Generates a complete, valid BRouter (.brf) profile tuned for FahrrAdam
+ * in either bicycle ('bike') or pedestrian ('walk') mode.
+ */
+export function buildFahrrAdamProfile(prefs: RoutingPrefs): string {
+  const safe = sanitizePrefs(prefs);
+  return safe.travelMode === 'walk'
+    ? buildPedestrianProfile(safe)
+    : buildBikeProfile(safe);
+}
+
 /** Stable cache key for a given preference combination */
 export function prefsCacheKey(prefs: RoutingPrefs): string {
   const safe = sanitizePrefs(prefs);
   return [
+    safe.travelMode,
     Math.round(safe.cobblestoneAversion),
     Math.round(safe.trafficLightAversion),
     safe.avoidPavingStones ? 1 : 0,

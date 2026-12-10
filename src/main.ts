@@ -1,9 +1,9 @@
 import './styles/main.css';
 import './styles/navigation.css';
 import {
+  getPresetsForMode,
   HAMBURG_CENTER,
   HAMBURG_DEMO_ROUTES,
-  RIDER_PRESETS,
 } from './data/hamburgPresets';
 import { MapController, type BasemapMode } from './map/mapController';
 import { NavigationEngine } from './navigation/navigationEngine';
@@ -23,8 +23,10 @@ import { calculateRouteComparison } from './routing/brouterClient';
 import { reverseGeocode } from './routing/geocoder';
 import { downloadGeoJson, downloadGpx } from './routing/gpxExport';
 import { computeProfileWeights, DEFAULT_PREFS } from './routing/profileBuilder';
+import { enrichRouteComparisonWithProximitySignals } from './routing/trafficSignalEnricher';
 import type {
   AnalyzedRoute,
+  ColorSchemePreference,
   LngLat,
   MapContextAction,
   RouteComparison,
@@ -32,6 +34,7 @@ import type {
   RouteId,
   RoutingPrefs,
   SavedRoute,
+  TravelMode,
   Waypoint,
 } from './types';
 import { BottomSheetController } from './ui/bottomSheet';
@@ -42,10 +45,12 @@ import { ResultsPanel } from './ui/resultsPanel';
 import {
   deleteFavoriteRoute,
   isRouteFavorited,
+  loadColorSchemePref,
   loadFavoriteRoutes,
   loadRecentRoutes,
   loadSavedPrefs,
   recordRecentRoute,
+  saveColorSchemePref,
   savePrefs,
   toggleFavoriteRoute,
 } from './ui/routeStorage';
@@ -71,6 +76,7 @@ interface AppState {
   basemap: BasemapMode;
   showSignals: boolean;
   gpsWatchId: number | null;
+  colorScheme: ColorSchemePreference;
 }
 
 const state: AppState = {
@@ -87,6 +93,7 @@ const state: AppState = {
   basemap: 'clean',
   showSignals: true,
   gpsWatchId: null,
+  colorScheme: 'system',
 };
 
 let mapController: MapController;
@@ -133,11 +140,16 @@ const navState: NavRuntimeState = {
 };
 
 let routeAbortController: AbortController | null = null;
+let proximityAbortController: AbortController | null = null;
 let routeDebounceTimer: number | null = null;
 let toastDismissTimer: number | null = null;
 let autoFocusOverviewOnRoute = false;
 const reverseGeocodeControllers = new Map<string, AbortController>();
 let gpsStartToken = 0;
+
+function getTravelMode(): TravelMode {
+  return state.prefs.travelMode === 'walk' ? 'walk' : 'bike';
+}
 
 function getValidWaypoints(): Waypoint[] {
   return state.waypoints.filter(
@@ -147,6 +159,7 @@ function getValidWaypoints(): Waypoint[] {
 
 function prefsEqual(a: RoutingPrefs, b: RoutingPrefs): boolean {
   return (
+    (a.travelMode ?? 'bike') === (b.travelMode ?? 'bike') &&
     a.cobblestoneAversion === b.cobblestoneAversion &&
     a.trafficLightAversion === b.trafficLightAversion &&
     a.avoidPavingStones === b.avoidPavingStones &&
@@ -200,6 +213,10 @@ function cancelPendingRouteCalculation(): void {
   if (routeAbortController) {
     routeAbortController.abort();
     routeAbortController = null;
+  }
+  if (proximityAbortController) {
+    proximityAbortController.abort();
+    proximityAbortController = null;
   }
 }
 
@@ -263,7 +280,7 @@ function renderShell(): void {
               <img class="brand-logo" src="./icon.svg" alt="" width="32" height="32" />
               <div class="brand-copy">
                 <h1 class="brand-title">FahrrAdam</h1>
-                <p class="brand-subtitle">Smooth cycling · Hamburg</p>
+                <p class="brand-subtitle" id="brand-subtitle">Smooth cycling · Hamburg</p>
               </div>
             </div>
             <div class="header-actions">
@@ -286,6 +303,29 @@ function renderShell(): void {
               </button>
             </div>
           </header>
+
+          <div class="mode-switcher" role="group" aria-label="Travel mode">
+            <button
+              type="button"
+              class="mode-pill"
+              id="mode-btn-bike"
+              data-travel-mode-btn="bike"
+              aria-pressed="${getTravelMode() === 'bike' ? 'true' : 'false'}"
+            >
+              ${iconSvg('bike', 15)}
+              <span>Bike</span>
+            </button>
+            <button
+              type="button"
+              class="mode-pill"
+              id="mode-btn-walk"
+              data-travel-mode-btn="walk"
+              aria-pressed="${getTravelMode() === 'walk' ? 'true' : 'false'}"
+            >
+              ${iconSvg('walk', 15)}
+              <span>Walk</span>
+            </button>
+          </div>
 
           <div class="sheet-peek-bar" id="sheet-summary-strip">
             <button
@@ -412,9 +452,9 @@ function renderShell(): void {
               <div class="waypoint-list" id="waypoint-list"></div>
             </section>
 
-            <section class="sheet-section" aria-label="Hamburg Quick Rides">
+            <section class="sheet-section" aria-label="Hamburg Quick Routes">
               <div class="section-heading">
-                <h2 class="section-title">Hamburg Quick Rides</h2>
+                <h2 class="section-title">Hamburg Quick Routes</h2>
               </div>
               <div class="demo-chips" role="list">
                 ${HAMBURG_DEMO_ROUTES.map(
@@ -427,7 +467,7 @@ function renderShell(): void {
                       title="${escapeHtml(demo.subtitle)}"
                     >
                       <span class="demo-chip-head">
-                        ${iconSvg('route', 14, 'demo-chip-icon')}
+                        ${iconSvg(demo.recommendedMode === 'walk' ? 'walk' : 'bike', 14, 'demo-chip-icon')}
                         <span class="demo-chip-title">${escapeHtml(demo.name)}</span>
                       </span>
                       <span class="demo-chip-sub">${escapeHtml(demo.subtitle)}</span>
@@ -456,31 +496,13 @@ function renderShell(): void {
             aria-labelledby="tab-ride"
             hidden
           >
-            <section class="sheet-section" aria-label="Rider profile presets">
+            <section class="sheet-section" aria-label="Profile presets">
               <div class="section-heading">
-                <h2 class="section-title">Rider Profile</h2>
+                <h2 class="section-title" id="preset-section-title">Rider Profile</h2>
                 <button type="button" class="btn btn--sm btn--pill" id="btn-reset-prefs">Reset</button>
               </div>
 
-              <div class="preset-chips" role="group" aria-label="Rider profile quick presets">
-                ${RIDER_PRESETS.map(
-                  (preset) => `
-                    <button
-                      type="button"
-                      class="preset-chip"
-                      data-preset-id="${escapeHtml(preset.id)}"
-                      aria-pressed="false"
-                      title="${escapeHtml(preset.description)}"
-                    >
-                      <span class="preset-chip-head">
-                        ${iconSvg('bike', 15, 'preset-chip-icon')}
-                        <span class="preset-chip-name">${escapeHtml(preset.name)}</span>
-                      </span>
-                      <span class="preset-chip-desc">${escapeHtml(preset.description)}</span>
-                    </button>
-                  `,
-                ).join('')}
-              </div>
+              <div class="preset-chips" id="preset-chips" role="group" aria-label="Profile quick presets"></div>
             </section>
 
             <section class="sheet-section" aria-label="Surface and flow sliders">
@@ -554,7 +576,7 @@ function renderShell(): void {
                 <label class="ios-group-item switch-row" for="toggle-steps">
                   <span class="switch-text">
                     <span class="control-label">Allow stairs &amp; steps</span>
-                    <span class="control-hint">Permit carry-up pedestrian stairs &amp; footbridges</span>
+                    <span class="control-hint" id="hint-steps">Permit carry-up pedestrian stairs &amp; footbridges</span>
                   </span>
                   <input
                     type="checkbox"
@@ -563,6 +585,41 @@ function renderShell(): void {
                     ${state.prefs.allowSteps ? 'checked' : ''}
                   />
                 </label>
+              </div>
+            </section>
+
+            <section class="sheet-section" aria-label="Appearance">
+              <div class="section-heading">
+                <h2 class="section-title">Appearance</h2>
+              </div>
+              <div class="theme-segmented" role="group" aria-label="Color theme">
+                <button
+                  type="button"
+                  class="theme-seg-btn"
+                  data-theme-pref="system"
+                  aria-pressed="${state.colorScheme === 'system' ? 'true' : 'false'}"
+                >
+                  ${iconSvg('monitor', 14)}
+                  <span>System</span>
+                </button>
+                <button
+                  type="button"
+                  class="theme-seg-btn"
+                  data-theme-pref="light"
+                  aria-pressed="${state.colorScheme === 'light' ? 'true' : 'false'}"
+                >
+                  ${iconSvg('sun', 14)}
+                  <span>Light</span>
+                </button>
+                <button
+                  type="button"
+                  class="theme-seg-btn"
+                  data-theme-pref="dark"
+                  aria-pressed="${state.colorScheme === 'dark' ? 'true' : 'false'}"
+                >
+                  ${iconSvg('moon', 14)}
+                  <span>Dark</span>
+                </button>
               </div>
             </section>
           </div>
@@ -665,6 +722,139 @@ function setActiveTab(tab: PlannerTab, focusTab = false): void {
   }
 }
 
+function renderPresetChips(): void {
+  const host = document.getElementById('preset-chips');
+  if (!host) return;
+  const mode = getTravelMode();
+  const presets = getPresetsForMode(mode);
+  const presetIcon = mode === 'walk' ? 'walk' : 'bike';
+
+  host.innerHTML = presets
+    .map(
+      (preset) => `
+        <button
+          type="button"
+          class="preset-chip"
+          data-preset-id="${escapeHtml(preset.id)}"
+          aria-pressed="${prefsEqual(state.prefs, preset.prefs) ? 'true' : 'false'}"
+          title="${escapeHtml(preset.description)}"
+        >
+          <span class="preset-chip-head">
+            ${iconSvg(presetIcon, 15, 'preset-chip-icon')}
+            <span class="preset-chip-name">${escapeHtml(preset.name)}</span>
+          </span>
+          <span class="preset-chip-desc">${escapeHtml(preset.description)}</span>
+        </button>
+      `,
+    )
+    .join('');
+
+  host.querySelectorAll<HTMLButtonElement>('[data-preset-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const preset = presets.find((p) => p.id === btn.dataset['presetId']);
+      if (!preset) return;
+      state.prefs = { ...preset.prefs, travelMode: mode };
+      updatePreferenceControls();
+      savePrefs(state.prefs);
+      scheduleRouteCalculation(false);
+      showToast(`${preset.name} profile applied`);
+      announce(`Applied ${preset.name} profile`);
+    });
+  });
+}
+
+function applyColorScheme(pref: ColorSchemePreference, persist = true): void {
+  state.colorScheme = pref;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (meta) {
+    meta.content = pref === 'system' ? 'light dark' : pref;
+  }
+  if (persist) {
+    saveColorSchemePref(pref);
+  }
+  if (mapController) {
+    mapController.setColorScheme(pref);
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-theme-pref]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset['themePref'] === pref));
+  });
+}
+
+function syncTravelModeChrome(): void {
+  const mode = getTravelMode();
+  document.documentElement.dataset['travelMode'] = mode;
+
+  document.querySelectorAll<HTMLButtonElement>('[data-travel-mode-btn]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset['travelModeBtn'] === mode));
+  });
+
+  const subtitle = document.getElementById('brand-subtitle');
+  if (subtitle) {
+    subtitle.textContent =
+      mode === 'walk' ? 'Smooth walking · Hamburg' : 'Smooth cycling · Hamburg';
+  }
+
+  const rideTab = document.getElementById('tab-ride');
+  if (rideTab) {
+    rideTab.textContent = mode === 'walk' ? 'Walk Feel' : 'Ride Feel';
+  }
+
+  const presetTitle = document.getElementById('preset-section-title');
+  if (presetTitle) {
+    presetTitle.textContent = mode === 'walk' ? 'Walking Profile' : 'Rider Profile';
+  }
+
+  const stepsHint = document.getElementById('hint-steps');
+  if (stepsHint) {
+    stepsHint.textContent =
+      mode === 'walk'
+        ? 'Disable for step-free, stroller & wheelchair friendly walking'
+        : 'Permit carry-up pedestrian stairs & footbridges';
+  }
+
+  renderPresetChips();
+}
+
+function setTravelMode(
+  mode: TravelMode,
+  options: { triggerRoute?: boolean; silent?: boolean } = {},
+): void {
+  const prev = getTravelMode();
+  if (prev === mode) {
+    syncTravelModeChrome();
+    return;
+  }
+
+  const presets = getPresetsForMode(mode);
+  const defaultForMode = presets[0]?.prefs;
+  state.prefs = {
+    ...state.prefs,
+    travelMode: mode,
+    // Sensible steps default when switching to walk (unless user already toggled): keep current or allow steps for stroll
+    ...(mode === 'walk' && prev === 'bike' && defaultForMode
+      ? { allowSteps: defaultForMode.allowSteps }
+      : {}),
+  };
+
+  syncTravelModeChrome();
+  updatePreferenceControls();
+  savePrefs(state.prefs);
+  syncPeekSummary();
+
+  if (options.triggerRoute !== false && getValidWaypoints().length >= 2) {
+    scheduleRouteCalculation(false);
+  }
+
+  if (!options.silent) {
+    showToast(
+      mode === 'walk'
+        ? 'Pedestrian mode active — footways, parks & crossings'
+        : 'Bike mode active — smooth cycleways & flow',
+    );
+    announce(mode === 'walk' ? 'Switched to Pedestrian mode' : 'Switched to Bicycle mode');
+  }
+}
+
 function updatePreferenceControls(): void {
   const weights = computeProfileWeights(state.prefs);
 
@@ -703,8 +893,9 @@ function updatePreferenceControls(): void {
   if (quietToggle) quietToggle.checked = state.prefs.preferQuietStreets;
   if (stepsToggle) stepsToggle.checked = state.prefs.allowSteps;
 
+  const activePresets = getPresetsForMode(getTravelMode());
   document.querySelectorAll<HTMLButtonElement>('[data-preset-id]').forEach((btn) => {
-    const preset = RIDER_PRESETS.find((p) => p.id === btn.dataset['presetId']);
+    const preset = activePresets.find((p) => p.id === btn.dataset['presetId']);
     const isMatch = preset ? prefsEqual(state.prefs, preset.prefs) : false;
     btn.setAttribute('aria-pressed', String(isMatch));
   });
@@ -848,13 +1039,14 @@ function syncPeekSummary(): void {
   }
 
   bar.classList.add('is-empty');
+  const promptText = getTravelMode() === 'walk' ? 'Where to walk?' : 'Where to ride?';
   trigger.innerHTML = `
     <span class="sheet-peek-search">
       ${iconSvg('search', 16, 'sheet-peek-search-icon')}
-      <span class="sheet-peek-placeholder">Where to ride?</span>
+      <span class="sheet-peek-placeholder">${promptText}</span>
     </span>
   `;
-  trigger.setAttribute('aria-label', 'Where to ride? Open route search');
+  trigger.setAttribute('aria-label', `${promptText} Open route search`);
 }
 
 function syncResultsPanel(): void {
@@ -962,14 +1154,17 @@ async function runRouteCalculation(waypoints: Waypoint[]): Promise<void> {
   if (waypoints.length < 2) return;
 
   routeAbortController?.abort();
+  proximityAbortController?.abort();
+  proximityAbortController = null;
   const controller = new AbortController();
   routeAbortController = controller;
   const { signal } = controller;
 
+  const mode = getTravelMode();
   state.loading = true;
   state.error = null;
   syncResultsPanel();
-  announce('Calculating smooth bike route');
+  announce(mode === 'walk' ? 'Calculating smooth walking route' : 'Calculating smooth bike route');
 
   try {
     const comparison = await calculateRouteComparison(waypoints, state.prefs, signal);
@@ -1000,8 +1195,45 @@ async function runRouteCalculation(waypoints: Waypoint[]): Promise<void> {
     const shareUrl = encodeStateToUrl(waypoints, state.prefs);
     window.history.replaceState({}, '', shareUrl);
     announce(
-      `Route ready. FahrrAdam Smooth is ${formatDistance(comparison.smooth.distanceMeters)}, smoothness score ${comparison.smooth.smoothnessScore} of 100.`,
+      `Route ready. ${comparison.smooth.name} is ${formatDistance(comparison.smooth.distanceMeters)}, smoothness score ${comparison.smooth.smoothnessScore} of 100.`,
     );
+
+    // Progressive, non-blocking Overpass proximity check for nearby OSM traffic lights
+    // (catches signals mapped on adjacent carriageways parallel to cycleways/footways).
+    const proxController = new AbortController();
+    proximityAbortController = proxController;
+    void enrichRouteComparisonWithProximitySignals(comparison, proxController.signal)
+      .then((enriched) => {
+        if (proxController.signal.aborted) return;
+        if (state.comparison !== comparison) return;
+
+        const prevActive =
+          state.activeRouteId === 'smooth' ? comparison.smooth : comparison.standard;
+        const nextActive =
+          state.activeRouteId === 'smooth' ? enriched.smooth : enriched.standard;
+        const added = Math.max(
+          0,
+          nextActive.trafficLightJunctions.length - prevActive.trafficLightJunctions.length,
+        );
+
+        state.comparison = enriched;
+        mapController.renderComparison(enriched, state.activeRouteId, false);
+        syncResultsPanel();
+
+        if (added > 0) {
+          const msg = `+${added} nearby traffic ${added === 1 ? 'light' : 'lights'} detected`;
+          showToast(msg);
+          announce(msg);
+        }
+      })
+      .catch(() => {
+        // Graceful degradation: ignore abort/network failures during optional enrichment
+      })
+      .finally(() => {
+        if (proximityAbortController === proxController) {
+          proximityAbortController = null;
+        }
+      });
   } catch (err) {
     if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
     state.loading = false;
@@ -1096,6 +1328,10 @@ function loadDemoRoute(demoId: string, silent = false): void {
   const demo = HAMBURG_DEMO_ROUTES.find((d) => d.id === demoId);
   if (!demo) return;
 
+  if (demo.recommendedMode && demo.recommendedMode !== getTravelMode()) {
+    setTravelMode(demo.recommendedMode, { triggerRoute: false, silent: true });
+  }
+
   cancelAllReverseGeocodes();
   gpsStartToken++;
   state.waypoints = [
@@ -1127,10 +1363,11 @@ function loadSavedRoute(saved: SavedRoute): void {
     lat: w.lat,
     label: w.label,
   }));
-  state.prefs = { ...saved.prefs };
+  state.prefs = { ...saved.prefs, travelMode: saved.prefs.travelMode ?? 'bike' };
   state.activeRouteId = 'smooth';
   autoFocusOverviewOnRoute = true;
 
+  syncTravelModeChrome();
   updatePreferenceControls();
   savePrefs(state.prefs);
   waypointsPanel.render(state.waypoints, true);
@@ -1138,6 +1375,36 @@ function loadSavedRoute(saved: SavedRoute): void {
   syncPeekSummary();
   scheduleRouteCalculation(false);
   showToast(`Loaded ${saved.name}`);
+}
+
+function makeRoundTrip(): void {
+  const valid = getValidWaypoints();
+  if (valid.length < 2) return;
+  if (state.waypoints.length >= 6) {
+    showToast('Maximum 6 waypoints reached — remove a stop first.');
+    return;
+  }
+  const start = valid[0];
+  const end = valid[valid.length - 1];
+  const alreadyLoop =
+    Math.abs(start.lng - end.lng) < 0.0005 && Math.abs(start.lat - end.lat) < 0.0005;
+  if (alreadyLoop) {
+    showToast('Route is already a round trip');
+    return;
+  }
+
+  state.waypoints.push({
+    id: `wp-return-${Date.now().toString(36)}`,
+    lng: start.lng,
+    lat: start.lat,
+    label: start.label,
+  });
+  waypointsPanel.render(state.waypoints, true);
+  mapController.setWaypoints(state.waypoints);
+  syncPeekSummary();
+  scheduleRouteCalculation(false);
+  showToast('Round trip created — returning to start');
+  announce('Round trip created');
 }
 
 function swapWaypoints(): void {
@@ -1208,6 +1475,7 @@ function getActiveAnalyzedRoute(): AnalyzedRoute | null {
 }
 
 function buildNavHudState(): NavigationHudState {
+  const activeRoute = getActiveAnalyzedRoute();
   return {
     active: navState.active,
     snapshot: navState.snapshot,
@@ -1222,6 +1490,8 @@ function buildNavHudState(): NavigationHudState {
     gpsStatus: navState.gpsStatus,
     gpsError: navState.gpsError,
     recalculating: navState.recalculating,
+    travelMode: activeRoute?.travelMode ?? getTravelMode(),
+    hapticsEnabled: voiceGuide.isHapticsEnabled(),
   };
 }
 
@@ -1585,7 +1855,7 @@ function toggleGpsFollow(): void {
   );
 }
 
-function handleGpsStart(): void {
+function handleGpsStart(targetWaypointId?: string): void {
   if (!('geolocation' in navigator)) {
     showToast('Geolocation not available in this browser.');
     return;
@@ -1596,9 +1866,15 @@ function handleGpsStart(): void {
     (pos) => {
       if (token !== gpsStartToken) return;
       const lngLat = { lng: pos.coords.longitude, lat: pos.coords.latitude };
-      const startId = state.waypoints[0].id;
-      state.waypoints[0] = {
-        id: startId,
+      const idx = targetWaypointId
+        ? Math.max(
+            0,
+            state.waypoints.findIndex((w) => w.id === targetWaypointId),
+          )
+        : 0;
+      const targetId = state.waypoints[idx].id;
+      state.waypoints[idx] = {
+        id: targetId,
         ...lngLat,
         label: `${lngLat.lat.toFixed(4)}, ${lngLat.lng.toFixed(4)}`,
       };
@@ -1607,7 +1883,7 @@ function handleGpsStart(): void {
       mapController.setGpsLocation(lngLat, true);
       syncPeekSummary();
       scheduleRouteCalculation(false);
-      void resolveWaypointLabel(startId, lngLat);
+      void resolveWaypointLabel(targetId, lngLat);
     },
     (err) => {
       if (token !== gpsStartToken) return;
@@ -1693,25 +1969,40 @@ function bindEvents(): void {
     scheduleRouteCalculation(false);
   });
 
-  document.querySelectorAll<HTMLButtonElement>('[data-preset-id]').forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>('[data-travel-mode-btn]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const preset = RIDER_PRESETS.find((p) => p.id === btn.dataset['presetId']);
-      if (!preset) return;
-      state.prefs = { ...preset.prefs };
-      updatePreferenceControls();
-      savePrefs(state.prefs);
-      scheduleRouteCalculation(false);
-      showToast(`${preset.name} profile applied`);
-      announce(`Applied ${preset.name} rider profile`);
+      const mode = btn.dataset['travelModeBtn'] === 'walk' ? 'walk' : 'bike';
+      setTravelMode(mode);
     });
   });
 
+  document.querySelectorAll<HTMLButtonElement>('[data-theme-pref]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pref = (btn.dataset['themePref'] ?? 'system') as ColorSchemePreference;
+      applyColorScheme(pref, true);
+      const label = pref === 'system' ? 'System' : pref === 'light' ? 'Light' : 'Dark';
+      showToast(`${label} theme applied`);
+      announce(`Theme set to ${label}`);
+    });
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'fahrradam:color-scheme') {
+      applyColorScheme(loadColorSchemePref(), false);
+    }
+  });
+
   document.getElementById('btn-reset-prefs')?.addEventListener('click', () => {
-    state.prefs = { ...DEFAULT_PREFS };
+    const mode = getTravelMode();
+    const presets = getPresetsForMode(mode);
+    state.prefs =
+      mode === 'walk' && presets[0]
+        ? { ...presets[0].prefs, travelMode: 'walk' }
+        : { ...DEFAULT_PREFS, travelMode: 'bike' };
     updatePreferenceControls();
     savePrefs(state.prefs);
     scheduleRouteCalculation(false);
-    showToast('Ride preferences reset');
+    showToast(mode === 'walk' ? 'Walk preferences reset' : 'Ride preferences reset');
   });
 
   // Segmented control tabs + WAI-ARIA arrow-key navigation
@@ -1771,7 +2062,7 @@ function bindEvents(): void {
   document.getElementById('btn-swap')?.addEventListener('click', swapWaypoints);
   document.getElementById('btn-clear')?.addEventListener('click', clearRoute);
   document.getElementById('btn-clear-route')?.addEventListener('click', clearRoute);
-  document.getElementById('btn-gps-start')?.addEventListener('click', handleGpsStart);
+  document.getElementById('btn-gps-start')?.addEventListener('click', () => handleGpsStart());
   document.getElementById('btn-help')?.addEventListener('click', () => helpDialog.open());
   document.getElementById('btn-help-mobile')?.addEventListener('click', () => helpDialog.open());
 
@@ -1932,7 +2223,9 @@ function bootstrap(): void {
     }
   }
 
+  state.colorScheme = loadColorSchemePref();
   renderShell();
+  syncTravelModeChrome();
   updatePreferenceControls();
   renderSavedRoutesList();
 
@@ -2058,6 +2351,9 @@ function bootstrap(): void {
       }
     },
     onAnnounce: announce,
+    onUseMyLocation: (wpId) => handleGpsStart(wpId),
+    onReverseRoute: swapWaypoints,
+    onMakeRoundTrip: makeRoundTrip,
   });
 
   const resultsPanelEl = document.getElementById('results-panel');
@@ -2071,11 +2367,16 @@ function bootstrap(): void {
     onHoverCue: (cue) => mapController.setFocusedCue(cue),
     onFlyTo: (lngLat, zoom = 16) => mapController.flyTo(lngLat, zoom),
     onExportGpx: (route) => {
-      downloadGpx(route, getValidWaypoints(), { includeTurnWaypoints: true });
-      showToast('GPX with turn cues downloaded');
+      downloadGpx(route, getValidWaypoints(), {
+        includeTurnWaypoints: true,
+        includeTrafficSignals: state.showSignals,
+      });
+      showToast('GPX with turns & signals downloaded');
     },
     onExportGeoJson: (route) => {
-      downloadGeoJson(route, getValidWaypoints());
+      downloadGeoJson(route, getValidWaypoints(), {
+        includeTrafficSignals: state.showSignals,
+      });
       showToast('Analyzed GeoJSON downloaded');
     },
     onShare: handleShare,
@@ -2084,6 +2385,7 @@ function bootstrap(): void {
     onRetry: () => scheduleRouteCalculation(false),
   });
 
+  applyColorScheme(state.colorScheme, false);
   waypointsPanel.render(state.waypoints, true);
   setActiveTab('overview');
   syncResultsPanel();

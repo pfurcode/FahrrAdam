@@ -158,8 +158,16 @@ function hasRoughSmoothness(tags: Record<string, string>): boolean {
   return Boolean(smoothness && BAD_SMOOTHNESS.has(smoothness));
 }
 
+const CROSSING_SIGNALS_VALUES = new Set(['yes', 'separate', 'dedicated']);
+
 export function isTrafficSignalNode(nodeTags: Record<string, string>): boolean {
   if (nodeTags['highway'] === 'traffic_signals') return true;
+
+  const crossingSignals = nodeTags['crossing:signals'];
+  if (crossingSignals && CROSSING_SIGNALS_VALUES.has(crossingSignals)) {
+    return true;
+  }
+
   if (
     nodeTags['highway'] === 'crossing' &&
     (nodeTags['crossing'] === 'traffic_signals' ||
@@ -167,6 +175,16 @@ export function isTrafficSignalNode(nodeTags: Record<string, string>): boolean {
   ) {
     return true;
   }
+
+  const trafficSignals = nodeTags['traffic_signals']?.trim();
+  if (trafficSignals && trafficSignals !== 'no') {
+    return true;
+  }
+
+  if (nodeTags['bicycle_signals'] === 'yes') {
+    return true;
+  }
+
   return false;
 }
 
@@ -196,24 +214,33 @@ export function haversineMeters(
   return 2 * R * Math.atan2(Math.sqrt(clampedA), Math.sqrt(1 - clampedA));
 }
 
+export interface RawTrafficSignalNode {
+  lng: number;
+  lat: number;
+  tags: string;
+  distanceFromStartMeters?: number;
+  source?: 'route' | 'proximity';
+  offsetMeters?: number;
+  nodeCount?: number;
+}
+
 /**
  * Clusters traffic signal nodes within ~32m so multi-node intersections count as one crossing.
+ * Preserves source ('route' takes precedence over 'proximity') and minimum offsetMeters for proximity clusters.
  */
 export function clusterTrafficSignals(
-  nodes: Array<{
-    lng: number;
-    lat: number;
-    tags: string;
-    distanceFromStartMeters?: number;
-  }>,
+  nodes: RawTrafficSignalNode[],
   clusterRadiusMeters = 32,
 ): TrafficSignalCluster[] {
   const clusters: Array<{
     sumLng: number;
     sumLat: number;
     sumDist: number;
-    count: number;
+    pointCount: number;
+    nodeCount: number;
     tags: string;
+    source: 'route' | 'proximity';
+    minOffsetMeters: number | undefined;
   }> = [];
 
   for (const node of nodes) {
@@ -224,8 +251,8 @@ export function clusterTrafficSignals(
 
     for (const c of clusters) {
       const d = haversineMeters(
-        c.sumLng / c.count,
-        c.sumLat / c.count,
+        c.sumLng / c.pointCount,
+        c.sumLat / c.pointCount,
         node.lng,
         node.lat,
       );
@@ -236,31 +263,97 @@ export function clusterTrafficSignals(
     }
 
     const distFromStart = toFiniteNumber(node.distanceFromStartMeters, 0);
+    const nodeSource: 'route' | 'proximity' = node.source ?? 'route';
+    const nodeWeight = Math.max(1, Math.round(toFiniteNumber(node.nodeCount, 1)));
+    const nodeOffset =
+      node.offsetMeters !== undefined && Number.isFinite(node.offsetMeters)
+        ? node.offsetMeters
+        : undefined;
 
     if (nearestCluster) {
       nearestCluster.sumLng += node.lng;
       nearestCluster.sumLat += node.lat;
       nearestCluster.sumDist += distFromStart;
-      nearestCluster.count += 1;
+      nearestCluster.pointCount += 1;
+      nearestCluster.nodeCount += nodeWeight;
+
+      if (nodeSource === 'route') {
+        if (nearestCluster.source !== 'route') {
+          nearestCluster.source = 'route';
+          nearestCluster.minOffsetMeters = undefined;
+          if (node.tags) {
+            nearestCluster.tags = node.tags;
+          }
+        }
+      } else if (nearestCluster.source === 'proximity' && nodeOffset !== undefined) {
+        nearestCluster.minOffsetMeters =
+          nearestCluster.minOffsetMeters === undefined
+            ? nodeOffset
+            : Math.min(nearestCluster.minOffsetMeters, nodeOffset);
+      }
     } else {
       clusters.push({
         sumLng: node.lng,
         sumLat: node.lat,
         sumDist: distFromStart,
-        count: 1,
+        pointCount: 1,
+        nodeCount: nodeWeight,
         tags: node.tags,
+        source: nodeSource,
+        minOffsetMeters: nodeSource === 'proximity' ? nodeOffset : undefined,
       });
     }
   }
 
-  return clusters.map((c, idx) => ({
-    id: `sig-${idx}`,
-    lng: c.sumLng / c.count,
-    lat: c.sumLat / c.count,
-    nodeCount: c.count,
-    distanceFromStartMeters: Math.round(c.sumDist / c.count),
-    tags: c.tags,
-  }));
+  return clusters
+    .map((c) => {
+      const cluster: TrafficSignalCluster = {
+        id: '',
+        lng: c.sumLng / c.pointCount,
+        lat: c.sumLat / c.pointCount,
+        nodeCount: c.nodeCount,
+        distanceFromStartMeters: Math.round(c.sumDist / c.pointCount),
+        tags: c.tags,
+        source: c.source,
+      };
+      if (c.source === 'proximity' && c.minOffsetMeters !== undefined) {
+        cluster.offsetMeters = c.minOffsetMeters;
+      }
+      return cluster;
+    })
+    .sort((a, b) => a.distanceFromStartMeters - b.distanceFromStartMeters)
+    .map((cluster, idx) => ({
+      ...cluster,
+      id: `sig-${idx}`,
+    }));
+}
+
+/**
+ * Computes an intuitive 0..100 "Ride Smoothness" score with gentle unknown-tag calibration.
+ */
+export function computeSmoothnessScore(
+  surfaceStats: SurfaceStats,
+  distanceMeters: number,
+  signalCount: number,
+): number {
+  const totalDist = Math.max(1, toFiniteNumber(distanceMeters, 1));
+  const cobbleFraction = Math.min(1, Math.max(0, surfaceStats.cobblestone) / totalDist);
+  const unpavedFraction = Math.min(1, Math.max(0, surfaceStats.unpaved) / totalDist);
+  const paverFraction = Math.min(1, Math.max(0, surfaceStats.paving_stones) / totalDist);
+  const unknownFraction = Math.min(1, Math.max(0, surfaceStats.unknown) / totalDist);
+  const safeSignals = Math.max(0, toFiniteNumber(signalCount, 0));
+  const signalsPerKm = safeSignals / Math.max(0.5, totalDist / 1000);
+
+  const rawScore =
+    100 -
+    cobbleFraction * 180 -
+    unpavedFraction * 120 -
+    paverFraction * 45 -
+    unknownFraction * 28 -
+    Math.min(25, signalsPerKm * 7);
+  return Number.isFinite(rawScore)
+    ? Math.max(0, Math.min(100, Math.round(rawScore)))
+    : 0;
 }
 
 /**
@@ -801,12 +894,7 @@ export function analyzeBRouterGeoJson(
   const outgoingMeta: WayContextMeta[] = new Array<WayContextMeta>(coordinates.length);
 
   const segments: AnalyzedSegment[] = [];
-  const rawSignalNodes: Array<{
-    lng: number;
-    lat: number;
-    tags: string;
-    distanceFromStartMeters: number;
-  }> = [];
+  const rawSignalNodes: RawTrafficSignalNode[] = [];
 
   const messages = Array.isArray(props.messages) ? props.messages : [];
   const header = messages.length > 1 && Array.isArray(messages[0]) ? messages[0] : null;
@@ -868,6 +956,7 @@ export function analyzeBRouterGeoJson(
           lat: msgLat,
           tags: rawNodeTags,
           distanceFromStartMeters: endDistanceMeters,
+          source: 'route',
         });
       }
 
@@ -1021,24 +1110,11 @@ export function analyzeBRouterGeoJson(
       ? Math.max(0, Math.min(1, Number((knownMeters / categorizedTotal).toFixed(3))))
       : 0;
 
-  // Compute an intuitive 0..100 "Ride Smoothness" score with gentle unknown-tag calibration
-  const totalDist = Math.max(1, distanceMeters);
-  const cobbleFraction = Math.min(1, surfaceStats.cobblestone / totalDist);
-  const unpavedFraction = Math.min(1, surfaceStats.unpaved / totalDist);
-  const paverFraction = Math.min(1, surfaceStats.paving_stones / totalDist);
-  const unknownFraction = Math.min(1, surfaceStats.unknown / totalDist);
-  const signalsPerKm = trafficLightJunctions.length / Math.max(0.5, totalDist / 1000);
-
-  const rawScore =
-    100 -
-    cobbleFraction * 180 -
-    unpavedFraction * 120 -
-    paverFraction * 45 -
-    unknownFraction * 28 -
-    Math.min(25, signalsPerKm * 7);
-  const smoothnessScore = Number.isFinite(rawScore)
-    ? Math.max(0, Math.min(100, Math.round(rawScore)))
-    : 0;
+  const smoothnessScore = computeSmoothnessScore(
+    surfaceStats,
+    distanceMeters,
+    trafficLightJunctions.length,
+  );
 
   return {
     id,

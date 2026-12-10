@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalyzedSegment } from '../types';
-import { projectDistanceAlongSegment } from './mapController';
+import type { AnalyzedSegment, TrafficSignalCluster } from '../types';
+import {
+  buildSignalDisplayInfo,
+  buildSignalsGeoJson,
+  projectDistanceAlongSegment,
+  resolveColorSchemeIsDark,
+} from './mapController';
 
 function makeSegment(overrides: Partial<AnalyzedSegment> = {}): AnalyzedSegment {
   return {
@@ -101,5 +106,64 @@ describe('mapController projectDistanceAlongSegment', () => {
     expect(projectDistanceAlongSegment(singleCoord, { lng: 9.99, lat: 53.55 })).toBe(
       200,
     );
+  });
+});
+
+describe('mapController signal display & GeoJSON helpers', () => {
+  it('distinguishes direct on-route signals from proximity-detected signals', () => {
+    const direct: TrafficSignalCluster = {
+      id: 'sig-1',
+      lng: 9.993,
+      lat: 53.551,
+      nodeCount: 2,
+      distanceFromStartMeters: 420,
+      tags: 'highway=traffic_signals',
+      source: 'route',
+    };
+    const nearby: TrafficSignalCluster = {
+      id: 'sig-2',
+      lng: 9.998,
+      lat: 53.554,
+      nodeCount: 1,
+      distanceFromStartMeters: 1450,
+      tags: 'crossing=traffic_signals',
+      source: 'proximity',
+      offsetMeters: 13.7,
+    };
+
+    const directInfo = buildSignalDisplayInfo(direct);
+    expect(directInfo.isProximity).toBe(false);
+    expect(directInfo.source).toBe('route');
+    expect(directInfo.title).toBe('Traffic Light (On Route)');
+    expect(directInfo.badgeLabel).toBe('On Route');
+    expect(directInfo.distanceLabel).toContain('420');
+    expect(directInfo.nodeSummary).toBe('2 OSM signal nodes');
+
+    const nearbyInfo = buildSignalDisplayInfo(nearby);
+    expect(nearbyInfo.isProximity).toBe(true);
+    expect(nearbyInfo.source).toBe('proximity');
+    expect(nearbyInfo.title).toBe('Traffic Light (Nearby ~14m)');
+    expect(nearbyInfo.badgeLabel).toBe('Nearby ~14m');
+    expect(nearbyInfo.offsetMeters).toBe(14);
+    expect(nearbyInfo.nodeSummary).toBe('1 OSM signal node');
+
+    const geojson = buildSignalsGeoJson([direct, nearby]);
+    expect(geojson.features).toHaveLength(2);
+    expect(geojson.features[0].properties?.['isProximity']).toBe(false);
+    expect(geojson.features[0].properties?.['source']).toBe('route');
+    expect(geojson.features[1].properties?.['isProximity']).toBe(true);
+    expect(geojson.features[1].properties?.['source']).toBe('proximity');
+    expect(geojson.features[1].properties?.['offsetMeters']).toBe(14);
+  });
+});
+
+describe('mapController resolveColorSchemeIsDark', () => {
+  it('respects explicit light/dark overrides and falls back to OS media for system', () => {
+    expect(resolveColorSchemeIsDark('dark', false)).toBe(true);
+    expect(resolveColorSchemeIsDark('light', true)).toBe(false);
+    expect(resolveColorSchemeIsDark('system', true)).toBe(true);
+    expect(resolveColorSchemeIsDark('system', false)).toBe(false);
+    expect(resolveColorSchemeIsDark(null, true)).toBe(true);
+    expect(resolveColorSchemeIsDark(null, false)).toBe(false);
   });
 });

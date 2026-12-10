@@ -7,6 +7,15 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var s = localStorage.getItem('fahrradam:color-scheme');
+        if (s === 'light' || s === 'dark') {
+          var m = document.querySelector('meta[name="color-scheme"]');
+          if (m) m.setAttribute('content', s);
+        }
+      } catch (e) {}
+    </script>
     <meta
       name="theme-color"
       content="#f2f2f7"
@@ -24,12 +33,12 @@
     <meta name="format-detection" content="telephone=no" />
     <meta
       name="description"
-      content="FahrrAdam — Smooth bicycle navigation on OpenStreetMap avoiding cobblestones, rough surfaces, and traffic lights. Built for Hamburg & beyond."
+      content="FahrrAdam — Smooth bike &amp; walk navigation on OpenStreetMap avoiding cobblestones, rough surfaces, and traffic lights. Built for Hamburg &amp; beyond."
     />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <title>FahrrAdam — Smooth Bike Routing</title>
+    <title>FahrrAdam — Smooth Bike &amp; Walk Routing</title>
   </head>
   <body>
     <div id="app"></div>

@@ -5,6 +5,7 @@ import type {
   AnalyzedSegment,
   SurfaceCategory,
   TrafficSignalCluster,
+  TravelMode,
   TurnInstruction,
 } from '../types';
 import {
@@ -14,10 +15,15 @@ import {
   NavigationEngine,
   normalizeTurnCues,
 } from './navigationEngine';
-import { RouteSimulator } from './routeSimulator';
+import {
+  BASE_CYCLING_SPEED_MPS,
+  BASE_WALKING_SPEED_MPS,
+  RouteSimulator,
+} from './routeSimulator';
 import type { NavigationSnapshot } from './types';
 import {
   formatSpokenDistance,
+  triggerHaptic,
   VoiceAnnouncementScheduler,
   VoiceGuide,
   WakeLockManager,
@@ -70,6 +76,7 @@ function makeRoute(overrides: {
   trafficLightJunctions?: TrafficSignalCluster[];
   durationSeconds?: number;
   distanceMeters?: number;
+  travelMode?: TravelMode;
 }): AnalyzedRoute {
   const cum = buildCumulativeDistances(overrides.coordinates);
   const totalDist =
@@ -110,6 +117,7 @@ function makeRoute(overrides: {
     rawTrafficLightNodes: (overrides.trafficLightJunctions ?? []).length,
     smoothnessScore: 95,
     profileUsed: 'trekking',
+    travelMode: overrides.travelMode,
   };
 }
 
@@ -447,7 +455,7 @@ describe('NavigationEngine', () => {
     expect(snapPaving.upcomingSurfaceAlert?.lengthMeters).toBeCloseTo(110, 1);
   });
 
-  it('reports upcoming traffic light distance within (0, 300] meters', () => {
+  it('reports upcoming traffic light distance within bike lookahead (0, 180]m and tracks remainingTrafficLightsCount', () => {
     const coords = [pointMeters(0, 0), pointMeters(1000, 0)];
     const junctions: TrafficSignalCluster[] = [
       {
@@ -472,36 +480,121 @@ describe('NavigationEngine', () => {
       makeRoute({ coordinates: coords, trafficLightJunctions: junctions }),
     );
 
-    expect(engine.getSnapshotAtDistance(100).upcomingTrafficLightMeters).toBeCloseTo(150, 1);
-    expect(engine.getSnapshotAtDistance(250).upcomingTrafficLightMeters).toBeNull(); // sig-0 is 0m, sig-1 is 450m (>300m)
-    expect(engine.getSnapshotAtDistance(420).upcomingTrafficLightMeters).toBeCloseTo(280, 1);
-    expect(engine.getSnapshotAtDistance(710).upcomingTrafficLightMeters).toBeNull();
+    const at50 = engine.getSnapshotAtDistance(50);
+    expect(at50.travelMode).toBe('bike');
+    expect(at50.upcomingTrafficLightMeters).toBeNull(); // sig-0 is 200m (>180m)
+    expect(at50.remainingTrafficLightsCount).toBe(2);
+
+    const at100 = engine.getSnapshotAtDistance(100);
+    expect(at100.upcomingTrafficLightMeters).toBeCloseTo(150, 1);
+    expect(at100.remainingTrafficLightsCount).toBe(2);
+
+    const at250 = engine.getSnapshotAtDistance(250);
+    expect(at250.upcomingTrafficLightMeters).toBeNull(); // sig-0 is 0m, sig-1 is 450m (>180m)
+    expect(at250.remainingTrafficLightsCount).toBe(2); // >= distanceAlongRouteMeters
+
+    const at260 = engine.getSnapshotAtDistance(260);
+    expect(at260.remainingTrafficLightsCount).toBe(1);
+
+    const at550 = engine.getSnapshotAtDistance(550);
+    expect(at550.upcomingTrafficLightMeters).toBeCloseTo(150, 1);
+    expect(at550.remainingTrafficLightsCount).toBe(1);
+
+    const at710 = engine.getSnapshotAtDistance(710);
+    expect(at710.upcomingTrafficLightMeters).toBeNull();
+    expect(at710.remainingTrafficLightsCount).toBe(0);
   });
 
-  it('applies off-route hysteresis (>45m turns on, <=30m clears)', () => {
+  it('picks the minimum positive upcoming signal distance even when trafficLightJunctions are unsorted', () => {
+    const coords = [pointMeters(0, 0), pointMeters(1000, 0)];
+    // Deliberately unsorted: far ahead, behind, further within lookahead, nearest within lookahead
+    const unsortedJunctions: TrafficSignalCluster[] = [
+      {
+        id: 'sig-far',
+        lng: pointMeters(600, 0)[0],
+        lat: pointMeters(600, 0)[1],
+        nodeCount: 1,
+        distanceFromStartMeters: 600,
+        tags: 'highway=traffic_signals',
+      },
+      {
+        id: 'sig-passed',
+        lng: pointMeters(80, 0)[0],
+        lat: pointMeters(80, 0)[1],
+        nodeCount: 1,
+        distanceFromStartMeters: 80,
+        tags: 'highway=traffic_signals',
+      },
+      {
+        id: 'sig-second',
+        lng: pointMeters(260, 0)[0],
+        lat: pointMeters(260, 0)[1],
+        nodeCount: 1,
+        distanceFromStartMeters: 260,
+        tags: 'highway=traffic_signals',
+      },
+      {
+        id: 'sig-nearest',
+        lng: pointMeters(175, 0)[0],
+        lat: pointMeters(175, 0)[1],
+        nodeCount: 2,
+        distanceFromStartMeters: 175,
+        tags: 'highway=traffic_signals',
+      },
+    ];
+
+    const bikeEngine = new NavigationEngine(
+      makeRoute({
+        coordinates: coords,
+        trafficLightJunctions: unsortedJunctions,
+        travelMode: 'bike',
+      }),
+    );
+    const bikeSnap = bikeEngine.getSnapshotAtDistance(100);
+    expect(bikeSnap.upcomingTrafficLightMeters).toBeCloseTo(75, 1);
+    expect(bikeSnap.remainingTrafficLightsCount).toBe(3);
+
+    // Same unsorted list in walk mode (lookahead 100m): at 100m, sig-nearest (75m) wins over sig-second (160m)
+    const walkEngine = new NavigationEngine(
+      makeRoute({
+        coordinates: coords,
+        trafficLightJunctions: unsortedJunctions,
+        travelMode: 'walk',
+      }),
+    );
+    expect(
+      walkEngine.getSnapshotAtDistance(100).upcomingTrafficLightMeters,
+    ).toBeCloseTo(75, 1);
+    // At 180m in walk mode: sig-nearest is behind (-5m), sig-second is 80m ahead (within 100m lookahead)
+    const walkAfterFirst = walkEngine.getSnapshotAtDistance(180);
+    expect(walkAfterFirst.upcomingTrafficLightMeters).toBeCloseTo(80, 1);
+    expect(walkAfterFirst.remainingTrafficLightsCount).toBe(2);
+  });
+
+  it('applies bike off-route hysteresis (>40m turns on, <=26m clears)', () => {
     const coords = [pointMeters(0, 0), pointMeters(1000, 0)];
     const engine = new NavigationEngine(makeRoute({ coordinates: coords }));
 
-    // 40m off-route -> still on route
-    let pt = pointMeters(300, 40);
+    // 36m off-route -> still on route
+    let pt = pointMeters(300, 36);
     expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
       false,
     );
 
-    // 50m off-route -> turns offRoute ON
-    pt = pointMeters(300, 50);
+    // 45m off-route -> turns offRoute ON
+    pt = pointMeters(300, 45);
     expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
       true,
     );
 
-    // 35m off-route -> stays offRoute ON due to hysteresis (>30m)
-    pt = pointMeters(300, 35);
+    // 32m off-route -> stays offRoute ON due to hysteresis (>26m)
+    pt = pointMeters(300, 32);
     expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
       true,
     );
 
-    // 25m off-route -> clears offRoute
-    pt = pointMeters(300, 25);
+    // 22m off-route -> clears offRoute
+    pt = pointMeters(300, 22);
     expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
       false,
     );
@@ -512,9 +605,76 @@ describe('NavigationEngine', () => {
       true,
     );
     engine.reset();
-    pt = pointMeters(300, 35);
+    pt = pointMeters(300, 32);
     expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
       false,
+    );
+  });
+
+  it('applies pedestrian (walk) mode thresholds, fallback speed, and 100m signal lookahead', () => {
+    const coords = [pointMeters(0, 0), pointMeters(500, 0)];
+    const junctions: TrafficSignalCluster[] = [
+      {
+        id: 'walk-sig-0',
+        lng: pointMeters(250, 0)[0],
+        lat: pointMeters(250, 0)[1],
+        nodeCount: 1,
+        distanceFromStartMeters: 250,
+        tags: 'highway=traffic_signals',
+      },
+    ];
+
+    const route = makeRoute({
+      coordinates: coords,
+      trafficLightJunctions: junctions,
+      durationSeconds: 0, // force fallback speed calculation
+      travelMode: 'walk',
+    });
+    const engine = new NavigationEngine(route);
+    expect(engine.getTravelMode()).toBe('walk');
+
+    // Fallback speed ~1.33 m/s -> 500m takes ~376s
+    const startSnap = engine.getInitialSnapshot();
+    expect(startSnap.travelMode).toBe('walk');
+    expect(startSnap.remainingTrafficLightsCount).toBe(1);
+    expect(startSnap.remainingDurationSeconds).toBeGreaterThan(360);
+    expect(startSnap.remainingDurationSeconds).toBeLessThan(390);
+
+    // Walk traffic light lookahead is 100m: 120m away -> null, 85m away -> 85m
+    expect(
+      engine.getSnapshotAtDistance(130).upcomingTrafficLightMeters,
+    ).toBeNull();
+    expect(
+      engine.getSnapshotAtDistance(165).upcomingTrafficLightMeters,
+    ).toBeCloseTo(85, 1);
+
+    // Walk off-route threshold is 28m (clears at <=18m)
+    let pt = pointMeters(200, 24);
+    expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
+      false,
+    );
+    pt = pointMeters(200, 32);
+    expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
+      true,
+    );
+    pt = pointMeters(200, 22);
+    expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
+      true,
+    );
+    pt = pointMeters(200, 15);
+    expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).offRoute).toBe(
+      false,
+    );
+
+    // Walk arrival threshold is 16m
+    const total = engine.getTotalDistanceMeters();
+    pt = pointMeters(total - 20, 0);
+    expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).arrived).toBe(
+      false,
+    );
+    pt = pointMeters(total - 12, 0);
+    expect(engine.updatePosition({ lng: pt[0], lat: pt[1] }).arrived).toBe(
+      true,
     );
   });
 
@@ -687,6 +847,8 @@ describe('VoiceAnnouncementScheduler', () => {
       currentSurface: 'smooth',
       upcomingSurfaceAlert: null,
       upcomingTrafficLightMeters: null,
+      remainingTrafficLightsCount: 0,
+      travelMode: 'bike',
       ...overrides,
     };
   }
@@ -840,6 +1002,65 @@ describe('VoiceAnnouncementScheduler', () => {
       scheduler.evaluate(makeSnapshot({ arrived: true })),
     ).toBe('You have arrived at your destination.');
   });
+
+  it('announces upcoming traffic lights once per junction with throttling and mode-aware walk thresholds', () => {
+    const scheduler = new VoiceAnnouncementScheduler();
+
+    // Bike mode: signal at 80m ahead (route dist 120 + 80 = 200m)
+    expect(
+      scheduler.evaluate(
+        makeSnapshot({
+          distanceAlongRouteMeters: 120,
+          distanceToNextTurnMeters: 300,
+          upcomingTrafficLightMeters: 80,
+          remainingTrafficLightsCount: 2,
+          travelMode: 'bike',
+        }),
+        10_000,
+      ),
+    ).toBe('Traffic light ahead in 80 meters.');
+
+    // Same signal closer (150 + 50 = 200m) -> deduplicated
+    expect(
+      scheduler.evaluate(
+        makeSnapshot({
+          distanceAlongRouteMeters: 150,
+          distanceToNextTurnMeters: 270,
+          upcomingTrafficLightMeters: 50,
+          remainingTrafficLightsCount: 2,
+          travelMode: 'bike',
+        }),
+        15_000,
+      ),
+    ).toBeNull();
+
+    // Walk mode: uses tighter pre-turn (<=95m) and immediate (<=25m) thresholds
+    const walkScheduler = new VoiceAnnouncementScheduler();
+    expect(
+      walkScheduler.evaluate(
+        makeSnapshot({
+          travelMode: 'walk',
+          distanceToNextTurnMeters: 150, // >95m -> silent in walk mode
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      walkScheduler.evaluate(
+        makeSnapshot({
+          travelMode: 'walk',
+          distanceToNextTurnMeters: 80,
+        }),
+      ),
+    ).toBe('In 80 meters, Turn right.');
+    expect(
+      walkScheduler.evaluate(
+        makeSnapshot({
+          travelMode: 'walk',
+          distanceToNextTurnMeters: 20,
+        }),
+      ),
+    ).toBe('In 20 meters, Turn right.');
+  });
 });
 
 describe('RouteSimulator and browser-safe VoiceGuide / WakeLockManager', () => {
@@ -897,15 +1118,15 @@ describe('RouteSimulator and browser-safe VoiceGuide / WakeLockManager', () => {
       expect(ticks[0]).toBe(0);
 
       // Huge stall (2000ms) must be clamped to 250ms:
-      // 5 m/s * 2x * 0.25s = 2.5m
+      // 5.2 m/s * 2x * 0.25s = 2.6m
       flushOneFrame(2000);
-      expect(ticks[1]).toBeCloseTo(2.5, 2);
+      expect(ticks[1]).toBeCloseTo(2.6, 2);
 
-      // Switch to 5x and run 250ms -> +6.25m -> 8.75m
+      // Switch to 5x and run 250ms -> +6.5m -> 9.1m
       sim.setSpeed(5);
       expect(sim.getSpeed()).toBe(5);
       flushOneFrame(250);
-      expect(ticks[2]).toBeCloseTo(8.75, 2);
+      expect(ticks[2]).toBeCloseTo(9.1, 2);
 
       // One more 250ms frame hits end (~10m) and triggers onFinish
       flushOneFrame(250);
@@ -918,10 +1139,32 @@ describe('RouteSimulator and browser-safe VoiceGuide / WakeLockManager', () => {
     }
   });
 
-  it('safely feature-detects SpeechSynthesis and WakeLock in Node environment', async () => {
-    const voice = new VoiceGuide({ enabled: true });
+  it('selects mode-aware base simulation speeds for bike and walk routes', () => {
+    const coords = [pointMeters(0, 0), pointMeters(100, 0)];
+    const bikeSim = new RouteSimulator({
+      route: makeRoute({ coordinates: coords, travelMode: 'bike' }),
+      onTick: () => {},
+    });
+    const walkSim = new RouteSimulator({
+      route: makeRoute({ coordinates: coords, travelMode: 'walk' }),
+      onTick: () => {},
+    });
+
+    expect(bikeSim.getBaseSpeedMps()).toBe(BASE_CYCLING_SPEED_MPS);
+    expect(walkSim.getBaseSpeedMps()).toBe(BASE_WALKING_SPEED_MPS);
+    bikeSim.destroy();
+    walkSim.destroy();
+  });
+
+  it('safely feature-detects SpeechSynthesis, haptics, and WakeLock in Node environment', async () => {
+    expect(triggerHaptic([30, 20, 30])).toBe(false);
+
+    const voice = new VoiceGuide({ enabled: true, hapticsEnabled: true });
     expect(voice.isSupported()).toBe(false);
     expect(voice.isEnabled()).toBe(true);
+    expect(voice.isHapticsEnabled()).toBe(true);
+    voice.setHapticsEnabled(false);
+    expect(voice.isHapticsEnabled()).toBe(false);
     voice.setEnabled(false);
     expect(voice.isEnabled()).toBe(false);
     voice.speakNow('Turn right');

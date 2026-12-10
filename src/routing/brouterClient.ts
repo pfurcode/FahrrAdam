@@ -2,6 +2,7 @@ import type {
   AnalyzedRoute,
   RouteComparison,
   RoutingPrefs,
+  TravelMode,
   Waypoint,
 } from '../types';
 import { buildFahrrAdamProfile, prefsCacheKey } from './profileBuilder';
@@ -273,8 +274,8 @@ async function fetchRouteGeoJson(
     timode: '3',
   });
 
-  // Expose cycleway:surface & full OSM tags on built-in fastbike for fair surface parity
-  if (profileId === 'fastbike') {
+  // Expose cycleway:surface & full OSM tags on built-in baseline profiles for fair surface parity
+  if (profileId === 'fastbike' || profileId === 'hiking-beta') {
     params.set('profile:processUnusedTags', '1');
   }
 
@@ -301,22 +302,32 @@ async function fetchRouteGeoJson(
   return parsed;
 }
 
+function resolveTravelMode(prefs: RoutingPrefs): TravelMode {
+  return prefs.travelMode === 'walk' ? 'walk' : 'bike';
+}
+
 async function getOrFetchBaselineRoute(
   waypoints: Waypoint[],
   wpKey: string,
+  travelMode: TravelMode,
   signal?: AbortSignal,
 ): Promise<AnalyzedRoute> {
-  const cached = baselineRouteCache.get(wpKey);
+  const baselineKey = `${wpKey}::${travelMode}`;
+  const cached = baselineRouteCache.get(baselineKey);
   if (cached) return cached;
 
-  const standardGeoJson = await fetchRouteGeoJson(waypoints, 'fastbike', signal);
+  const baselineProfile = travelMode === 'walk' ? 'hiking-beta' : 'fastbike';
+  const baselineName = travelMode === 'walk' ? 'Standard Walk' : 'Standard Bike';
+
+  const standardGeoJson = await fetchRouteGeoJson(waypoints, baselineProfile, signal);
   const analyzed = analyzeBRouterGeoJson(
     standardGeoJson,
     'standard',
-    'Standard Bike',
-    'fastbike',
+    baselineName,
+    baselineProfile,
   );
-  baselineRouteCache.set(wpKey, analyzed);
+  analyzed.travelMode = travelMode;
+  baselineRouteCache.set(baselineKey, analyzed);
   return analyzed;
 }
 
@@ -324,6 +335,7 @@ async function getOrFetchSmoothRoute(
   waypoints: Waypoint[],
   prefs: RoutingPrefs,
   wpKey: string,
+  travelMode: TravelMode,
   signal?: AbortSignal,
 ): Promise<AnalyzedRoute> {
   const pKey = prefsCacheKey(prefs);
@@ -353,20 +365,23 @@ async function getOrFetchSmoothRoute(
     }
   }
 
+  const smoothName = travelMode === 'walk' ? 'FahrrAdam Walk' : 'FahrrAdam Smooth';
   const analyzed = analyzeBRouterGeoJson(
     smoothGeoJson,
     'smooth',
-    'FahrrAdam Smooth',
+    smoothName,
     activeProfileId,
   );
+  analyzed.travelMode = travelMode;
   smoothRouteCache.set(smoothKey, analyzed);
   return analyzed;
 }
 
 /**
- * Calculates BOTH the custom FahrrAdam smooth route and a standard bicycle baseline
- * (BRouter `fastbike`) in parallel for immediate side-by-side comparison.
- * Decoupled LRU caches avoid refetching `fastbike` when only preferences change.
+ * Calculates BOTH the custom FahrrAdam route and a standard baseline
+ * (`fastbike` for bicycle mode, `hiking-beta` for pedestrian mode) in parallel
+ * for immediate side-by-side comparison.
+ * Decoupled LRU caches avoid refetching the baseline when only preferences change.
  */
 export async function calculateRouteComparison(
   waypoints: Waypoint[],
@@ -378,10 +393,11 @@ export async function calculateRouteComparison(
   }
 
   const wpKey = waypointsCacheKey(waypoints);
+  const travelMode = resolveTravelMode(prefs);
 
   const [smooth, standard] = await Promise.all([
-    getOrFetchSmoothRoute(waypoints, prefs, wpKey, signal),
-    getOrFetchBaselineRoute(waypoints, wpKey, signal),
+    getOrFetchSmoothRoute(waypoints, prefs, wpKey, travelMode, signal),
+    getOrFetchBaselineRoute(waypoints, wpKey, travelMode, signal),
   ]);
 
   return { smooth, standard };

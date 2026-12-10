@@ -3,8 +3,12 @@ import type { TurnManeuver } from '../types';
 import {
   formatEtaClock,
   formatHudDistance,
+  formatLiveSpeed,
+  formatRemainingLightsLabel,
   formatSurfaceAlertText,
+  formatTrafficLightAlertText,
   getManeuverSvg,
+  getNavigationModeCopy,
 } from './navigationHud';
 
 const ALL_MANEUVERS: TurnManeuver[] = [
@@ -152,5 +156,44 @@ describe('formatSurfaceAlertText', () => {
       label: 'Paving stones in 45 m · 60 m',
       tone: 'warn',
     });
+  });
+});
+
+describe('traffic light & mode-aware HUD formatters', () => {
+  it('formats upcoming traffic light alert chip text', () => {
+    expect(formatTrafficLightAlertText(75)).toBe('Traffic light in 75 m');
+    expect(formatTrafficLightAlertText(142)).toBe('Traffic light in 140 m');
+    expect(formatTrafficLightAlertText(48)).toBe('Traffic light in 48 m');
+  });
+
+  it('formats remaining traffic lights count with singular/plural grammar', () => {
+    expect(formatRemainingLightsLabel(0)).toBe('0 lights left');
+    expect(formatRemainingLightsLabel(1)).toBe('1 light left');
+    expect(formatRemainingLightsLabel(3)).toBe('3 lights left');
+    expect(formatRemainingLightsLabel(-2)).toBe('0 lights left');
+  });
+
+  it('formats live speed in km/h for bike mode and pace (/km) for walk mode', () => {
+    expect(formatLiveSpeed(19.4, 'bike', 'gps')).toBe('19.4 km/h');
+    expect(formatLiveSpeed(0.4, 'bike', 'gps')).toBe('GPS');
+    expect(formatLiveSpeed(null, 'bike', 'simulate')).toBe('Preview');
+
+    // Walking at 4.8 km/h -> 750s/km -> 12:30 /km
+    expect(formatLiveSpeed(4.8, 'walk', 'gps')).toBe('12:30 /km');
+    // Very slow walk (0.9 km/h) -> shows km/h instead of huge pace
+    expect(formatLiveSpeed(0.9, 'walk', 'gps')).toBe('0.9 km/h');
+    expect(formatLiveSpeed(null, 'walk', 'simulate')).toBe('Preview');
+  });
+
+  it('provides mode-aware HUD copy for bike and walk modes', () => {
+    const bikeCopy = getNavigationModeCopy('bike');
+    expect(bikeCopy.endLabel).toBe('End Ride');
+    expect(bikeCopy.playLabel).toBe('Play ride preview');
+    expect(bikeCopy.modeBadge).toBe('Bike');
+
+    const walkCopy = getNavigationModeCopy('walk');
+    expect(walkCopy.endLabel).toBe('End Walk');
+    expect(walkCopy.playLabel).toBe('Play walk preview');
+    expect(walkCopy.modeBadge).toBe('Walk');
   });
 });

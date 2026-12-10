@@ -5,6 +5,7 @@ import type {
 } from '../navigation/types';
 import type {
   SurfaceCategory,
+  TravelMode,
   TurnInstruction,
   TurnManeuver,
 } from '../types';
@@ -159,6 +160,82 @@ export function formatSurfaceAlertText(alert: UpcomingSurfaceAlert): {
   }
 }
 
+/**
+ * Formats an upcoming traffic light alert into a concise HUD label.
+ */
+export function formatTrafficLightAlertText(meters: number): string {
+  return `Traffic light in ${formatCompactMeters(meters)}`;
+}
+
+/**
+ * Formats the remaining traffic lights count for the bottom telemetry bar.
+ */
+export function formatRemainingLightsLabel(count: number): string {
+  const safe = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
+  return safe === 1 ? '1 light left' : `${safe} lights left`;
+}
+
+/**
+ * Formats live rider speed (km/h for bike, min:sec /km pace for walking).
+ */
+export function formatLiveSpeed(
+  speedKmh: number | null,
+  travelMode: TravelMode,
+  sourceMode: NavigationSourceMode,
+): string {
+  if (speedKmh !== null && Number.isFinite(speedKmh)) {
+    if (travelMode === 'walk') {
+      if (speedKmh >= 1.5) {
+        const totalSecPerKm = Math.round(3600 / speedKmh);
+        const mins = Math.floor(totalSecPerKm / 60);
+        const secs = String(totalSecPerKm % 60).padStart(2, '0');
+        return `${mins}:${secs} /km`;
+      }
+      if (speedKmh >= 0.5) {
+        return `${speedKmh.toFixed(1)} km/h`;
+      }
+    } else if (speedKmh >= 1) {
+      return `${speedKmh.toFixed(1)} km/h`;
+    }
+  }
+  return sourceMode === 'simulate' ? 'Preview' : 'GPS';
+}
+
+export interface NavigationModeCopy {
+  endLabel: string;
+  endAriaLabel: string;
+  playLabel: string;
+  pauseLabel: string;
+  fallbackLabel: string;
+  progressLabel: string;
+  modeBadge: string;
+}
+
+export function getNavigationModeCopy(
+  travelMode: TravelMode,
+): NavigationModeCopy {
+  if (travelMode === 'walk') {
+    return {
+      endLabel: 'End Walk',
+      endAriaLabel: 'End walk navigation',
+      playLabel: 'Play walk preview',
+      pauseLabel: 'Pause walk preview',
+      fallbackLabel: 'Try Walk Preview',
+      progressLabel: 'Walk progress',
+      modeBadge: 'Walk',
+    };
+  }
+  return {
+    endLabel: 'End Ride',
+    endAriaLabel: 'End ride navigation',
+    playLabel: 'Play ride preview',
+    pauseLabel: 'Pause ride preview',
+    fallbackLabel: 'Try Ride Preview',
+    progressLabel: 'Ride progress',
+    modeBadge: 'Bike',
+  };
+}
+
 interface HudDom {
   root: HTMLElement;
   maneuverCard: HTMLDivElement;
@@ -199,6 +276,8 @@ interface HudDom {
   telemetryTime: HTMLSpanElement;
   telemetryEta: HTMLSpanElement;
   telemetryDist: HTMLSpanElement;
+  telemetryLights: HTMLSpanElement;
+  telemetryLightsText: HTMLSpanElement;
   telemetrySpeed: HTMLSpanElement;
   wakelock: HTMLSpanElement;
   btnModeGps: HTMLButtonElement;
@@ -221,6 +300,7 @@ export class NavigationHud {
   private lastCameraHeadingUp: boolean | null = null;
   private lastVoiceEnabled: boolean | null = null;
   private lastSimPlaying: boolean | null = null;
+  private lastTravelMode: TravelMode | null = null;
   private lastCuesRef: TurnInstruction[] | null = null;
   private lastActiveCueIndex = -1;
   private stepItemEls: Array<{ li: HTMLLIElement; btn: HTMLButtonElement }> = [];
@@ -245,6 +325,18 @@ export class NavigationHud {
 
     dom.root.hidden = false;
     const snap = state.snapshot;
+    const travelMode: TravelMode =
+      state.travelMode ?? snap?.travelMode ?? 'bike';
+    const modeCopy = getNavigationModeCopy(travelMode);
+
+    if (this.lastTravelMode !== travelMode) {
+      this.lastTravelMode = travelMode;
+      dom.root.dataset.travelMode = travelMode;
+      dom.progress.setAttribute('aria-label', modeCopy.progressLabel);
+      dom.btnGpsFallback.textContent = modeCopy.fallbackLabel;
+      dom.btnEnd.textContent = modeCopy.endLabel;
+      dom.btnEnd.setAttribute('aria-label', modeCopy.endAriaLabel);
+    }
 
     if (snap) {
       // Primary maneuver card
@@ -285,7 +377,7 @@ export class NavigationHud {
             snap.followingCue.exitNumber,
           );
         }
-        dom.thenText.textContent = `Then ${snap.followingCue.text}`;
+        dom.thenText.textContent = `Then: ${snap.followingCue.text}`;
         if (
           snap.distanceToFollowingTurnMeters !== null &&
           snap.distanceToFollowingTurnMeters > 0
@@ -317,7 +409,9 @@ export class NavigationHud {
 
       if (snap.upcomingTrafficLightMeters !== null) {
         dom.signalAlertPill.hidden = false;
-        dom.signalAlertText.textContent = `Signal ahead in ${formatCompactMeters(snap.upcomingTrafficLightMeters)}`;
+        dom.signalAlertText.textContent = formatTrafficLightAlertText(
+          snap.upcomingTrafficLightMeters,
+        );
       } else {
         dom.signalAlertPill.hidden = true;
       }
@@ -345,15 +439,19 @@ export class NavigationHud {
       dom.telemetryDist.textContent = formatDistance(snap.remainingDistanceMeters);
       dom.telemetryEta.textContent = `ETA ${formatEtaClock(snap.etaTimestampMs)}`;
 
-      if (
-        snap.speedKmh !== null &&
-        Number.isFinite(snap.speedKmh) &&
-        snap.speedKmh >= 1
-      ) {
-        dom.telemetrySpeed.textContent = `${Math.round(snap.speedKmh)} km/h`;
+      dom.telemetrySpeed.textContent = formatLiveSpeed(
+        snap.speedKmh,
+        travelMode,
+        state.sourceMode,
+      );
+
+      if (!snap.arrived && snap.remainingTrafficLightsCount > 0) {
+        dom.telemetryLights.hidden = false;
+        dom.telemetryLightsText.textContent = formatRemainingLightsLabel(
+          snap.remainingTrafficLightsCount,
+        );
       } else {
-        dom.telemetrySpeed.textContent =
-          state.sourceMode === 'simulate' ? 'Preview' : 'GPS';
+        dom.telemetryLights.hidden = true;
       }
 
       // Steps drawer list & compact badge count
@@ -421,11 +519,11 @@ export class NavigationHud {
     if (this.lastSimPlaying !== state.simPlaying) {
       this.lastSimPlaying = state.simPlaying;
       dom.btnSimPlay.innerHTML = iconSvg(state.simPlaying ? 'pause' : 'play', 16);
-      dom.btnSimPlay.setAttribute(
-        'aria-label',
-        state.simPlaying ? 'Pause ride preview' : 'Play ride preview',
-      );
     }
+    dom.btnSimPlay.setAttribute(
+      'aria-label',
+      state.simPlaying ? modeCopy.pauseLabel : modeCopy.playLabel,
+    );
     dom.btnSimSpeed.textContent = `${state.simSpeed}×`;
     dom.btnSimSpeed.setAttribute(
       'aria-label',
@@ -617,7 +715,13 @@ export class NavigationHud {
           </div>
           <div class="nav-telemetry-col nav-telemetry-col--center">
             <span class="nav-telemetry-dist" data-ref="telemetry-dist">0 m</span>
-            <span class="nav-telemetry-eta" data-ref="telemetry-eta">ETA --:--</span>
+            <span class="nav-telemetry-meta-row">
+              <span class="nav-telemetry-eta" data-ref="telemetry-eta">ETA --:--</span>
+              <span class="nav-telemetry-lights" data-ref="telemetry-lights" hidden>
+                ${iconSvg('traffic-light', 12, 'nav-telemetry-lights-icon')}
+                <span data-ref="telemetry-lights-text">0 lights left</span>
+              </span>
+            </span>
           </div>
           <div class="nav-telemetry-col nav-telemetry-col--right">
             <span class="nav-telemetry-speed" data-ref="telemetry-speed">GPS</span>
@@ -642,7 +746,7 @@ export class NavigationHud {
             <span class="nav-steps-count" data-ref="steps-count">0</span>
           </button>
 
-          <button type="button" class="nav-end-btn" data-ref="btn-end" aria-label="End navigation">End</button>
+          <button type="button" class="nav-end-btn" data-ref="btn-end" aria-label="End ride navigation">End Ride</button>
         </div>
       </div>
     `;
@@ -690,6 +794,8 @@ export class NavigationHud {
       telemetryTime: q('telemetry-time'),
       telemetryEta: q('telemetry-eta'),
       telemetryDist: q('telemetry-dist'),
+      telemetryLights: q('telemetry-lights'),
+      telemetryLightsText: q('telemetry-lights-text'),
       telemetrySpeed: q('telemetry-speed'),
       wakelock: q('wakelock'),
       btnModeGps: q('btn-mode-gps'),

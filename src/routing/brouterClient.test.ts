@@ -93,7 +93,12 @@ describe('brouterClient', () => {
     });
 
     expect(first.smooth.profileUsed).toBe('custom_1');
+    expect(first.smooth.name).toBe('FahrrAdam Smooth');
+    expect(first.smooth.travelMode).toBe('bike');
+    expect(first.standard.name).toBe('Standard Bike');
+    expect(first.standard.travelMode).toBe('bike');
     expect(second.smooth.profileUsed).toBe('custom_2');
+    expect(second.standard.travelMode).toBe('bike');
 
     const routeGets = requestedUrls.filter((u) => u.includes('format=geojson'));
     expect(routeGets.length).toBeGreaterThanOrEqual(3);
@@ -212,5 +217,72 @@ describe('brouterClient', () => {
       calculateRouteComparison(WAYPOINTS, DEFAULT_PREFS),
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(uploadCount).toBe(1);
+  });
+
+  it('uses hiking-beta baseline with processUnusedTags=1 in walk mode and isolates bike vs walk caches', async () => {
+    let profileSeq = 0;
+    const requestedUrls: string[] = [];
+    const uploadedProfiles: string[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requestedUrls.push(url);
+
+      if (init?.method === 'POST' && url.includes('/profile')) {
+        profileSeq += 1;
+        uploadedProfiles.push(String(init.body ?? ''));
+        return jsonResponse({ profileid: `custom_${profileSeq}` });
+      }
+      if (url.includes('profile=fastbike')) {
+        return jsonResponse(makeSampleGeoJson('3000'));
+      }
+      if (url.includes('profile=hiking-beta')) {
+        return jsonResponse(makeSampleGeoJson('2800'));
+      }
+      return jsonResponse(makeSampleGeoJson('2950'));
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const bikeRes = await calculateRouteComparison(WAYPOINTS, {
+      ...DEFAULT_PREFS,
+      travelMode: 'bike',
+    });
+    const walkRes = await calculateRouteComparison(WAYPOINTS, {
+      ...DEFAULT_PREFS,
+      travelMode: 'walk',
+    });
+    // Second walk call with same waypoints but different slider should reuse hiking-beta baseline
+    const walkRes2 = await calculateRouteComparison(WAYPOINTS, {
+      ...DEFAULT_PREFS,
+      travelMode: 'walk',
+      allowSteps: true,
+    });
+
+    expect(bikeRes.smooth.name).toBe('FahrrAdam Smooth');
+    expect(bikeRes.smooth.travelMode).toBe('bike');
+    expect(bikeRes.standard.name).toBe('Standard Bike');
+    expect(bikeRes.standard.profileUsed).toBe('fastbike');
+    expect(bikeRes.standard.travelMode).toBe('bike');
+
+    expect(walkRes.smooth.name).toBe('FahrrAdam Walk');
+    expect(walkRes.smooth.travelMode).toBe('walk');
+    expect(walkRes.standard.name).toBe('Standard Walk');
+    expect(walkRes.standard.profileUsed).toBe('hiking-beta');
+    expect(walkRes.standard.travelMode).toBe('walk');
+    expect(walkRes.smooth.profileUsed).not.toBe(bikeRes.smooth.profileUsed);
+    expect(walkRes2.smooth.travelMode).toBe('walk');
+    expect(walkRes2.standard.profileUsed).toBe('hiking-beta');
+
+    // Verify uploaded BRF bodies match their mode
+    expect(uploadedProfiles[0]).toContain('assign validForBikes = true');
+    expect(uploadedProfiles[1]).toContain('assign validForFoot = true');
+
+    // Verify fastbike and hiking-beta were each fetched once and both passed profile:processUnusedTags=1
+    const fastbikeGets = requestedUrls.filter((u) => u.includes('profile=fastbike'));
+    const hikingGets = requestedUrls.filter((u) => u.includes('profile=hiking-beta'));
+    expect(fastbikeGets).toHaveLength(1);
+    expect(hikingGets).toHaveLength(1);
+    expect(new URL(hikingGets[0]).searchParams.get('profile:processUnusedTags')).toBe('1');
   });
 });

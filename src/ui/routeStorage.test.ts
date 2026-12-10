@@ -4,11 +4,13 @@ import type { RoutingPrefs, Waypoint } from '../types';
 import {
   deleteFavoriteRoute,
   isRouteFavorited,
+  loadColorSchemePref,
   loadFavoriteRoutes,
   loadRecentRoutes,
   loadSavedPrefs,
   recordRecentRoute,
   routeFingerprint,
+  saveColorSchemePref,
   savePrefs,
   toggleFavoriteRoute,
 } from './routeStorage';
@@ -107,6 +109,9 @@ describe('routeStorage', () => {
     expect(() => deleteFavoriteRoute('missing-id')).not.toThrow();
     expect(() => savePrefs(DEFAULT_PREFS)).not.toThrow();
     expect(() => loadSavedPrefs()).not.toThrow();
+    expect(() => saveColorSchemePref('dark')).not.toThrow();
+    expect(() => saveColorSchemePref('system')).not.toThrow();
+    expect(loadColorSchemePref()).toBe('system');
   });
 
   it('deduplicates and caps recent routes', () => {
@@ -189,6 +194,7 @@ describe('routeStorage', () => {
 
   it('round-trips saved routing preferences and clamps invalid stored pref values', () => {
     const custom: RoutingPrefs = {
+      travelMode: 'walk',
       cobblestoneAversion: 55,
       trafficLightAversion: 30,
       avoidPavingStones: false,
@@ -199,6 +205,7 @@ describe('routeStorage', () => {
     savePrefs(custom);
     expect(loadSavedPrefs()).toEqual(custom);
 
+    // Legacy stored prefs without travelMode default to 'bike'
     memoryStorage.setItem(
       'fahrradam:prefs:v1',
       JSON.stringify({
@@ -208,11 +215,99 @@ describe('routeStorage', () => {
       }),
     );
     expect(loadSavedPrefs()).toEqual({
+      travelMode: 'bike',
       cobblestoneAversion: 100,
       trafficLightAversion: DEFAULT_PREFS.trafficLightAversion,
       avoidPavingStones: false,
       preferQuietStreets: DEFAULT_PREFS.preferQuietStreets,
       allowSteps: DEFAULT_PREFS.allowSteps,
     });
+  });
+
+  it('persists travelMode in saved routes and defaults legacy routes without travelMode to bike', () => {
+    const wps = makeWaypoints(3);
+    const walkPrefs: RoutingPrefs = { ...DEFAULT_PREFS, travelMode: 'walk' };
+
+    recordRecentRoute(wps, walkPrefs);
+    const recents = loadRecentRoutes();
+    expect(recents).toHaveLength(1);
+    expect(recents[0].prefs.travelMode).toBe('walk');
+
+    toggleFavoriteRoute(wps, walkPrefs);
+    const favs = loadFavoriteRoutes();
+    expect(favs).toHaveLength(1);
+    expect(favs[0].prefs.travelMode).toBe('walk');
+
+    // Legacy saved route missing travelMode defaults to 'bike'
+    memoryStorage.setItem(
+      'fahrradam:recent:v1',
+      JSON.stringify([
+        {
+          id: 'legacy-1',
+          name: 'Legacy Route',
+          waypoints: wps,
+          prefs: {
+            cobblestoneAversion: 80,
+            trafficLightAversion: 50,
+            avoidPavingStones: true,
+            preferQuietStreets: true,
+            allowSteps: false,
+          },
+          savedAt: 1700000000000,
+        },
+      ]),
+    );
+    const loadedLegacy = loadRecentRoutes();
+    expect(loadedLegacy).toHaveLength(1);
+    expect(loadedLegacy[0].prefs.travelMode).toBe('bike');
+
+    // Legacy favorite route with invalid travelMode also defaults to 'bike'
+    memoryStorage.setItem(
+      'fahrradam:favorites:v1',
+      JSON.stringify([
+        {
+          id: 'legacy-fav-1',
+          name: 'Legacy Fav',
+          waypoints: wps,
+          prefs: {
+            travelMode: 'car',
+            cobblestoneAversion: 75,
+            trafficLightAversion: 60,
+            avoidPavingStones: false,
+            preferQuietStreets: true,
+            allowSteps: false,
+          },
+          savedAt: 1700000000000,
+        },
+      ]),
+    );
+    const loadedFavs = loadFavoriteRoutes();
+    expect(loadedFavs).toHaveLength(1);
+    expect(loadedFavs[0].prefs.travelMode).toBe('bike');
+
+    // Saving a route with omitted travelMode normalizes to 'bike'
+    const { travelMode: _omitted, ...prefsWithoutMode } = DEFAULT_PREFS;
+    const saved = recordRecentRoute(makeWaypoints(4), prefsWithoutMode);
+    expect(saved[0].prefs.travelMode).toBe('bike');
+  });
+
+  it('persists and loads color scheme preference using fahrradam:color-scheme and removes key on system', () => {
+    expect(loadColorSchemePref()).toBe('system');
+
+    saveColorSchemePref('dark');
+    expect(memoryStorage.getItem('fahrradam:color-scheme')).toBe('dark');
+    expect(loadColorSchemePref()).toBe('dark');
+
+    saveColorSchemePref('light');
+    expect(memoryStorage.getItem('fahrradam:color-scheme')).toBe('light');
+    expect(loadColorSchemePref()).toBe('light');
+
+    saveColorSchemePref('system');
+    expect(memoryStorage.getItem('fahrradam:color-scheme')).toBeNull();
+    expect(loadColorSchemePref()).toBe('system');
+
+    // Invalid stored value falls back to 'system'
+    memoryStorage.setItem('fahrradam:color-scheme', 'sepia');
+    expect(loadColorSchemePref()).toBe('system');
   });
 });

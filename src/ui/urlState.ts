@@ -1,5 +1,5 @@
 import { DEFAULT_PREFS } from '../routing/profileBuilder';
-import type { RoutingPrefs, Waypoint } from '../types';
+import type { RoutingPrefs, TravelMode, Waypoint } from '../types';
 
 export const MAX_URL_WAYPOINTS = 6;
 
@@ -63,6 +63,7 @@ export function encodeStateToUrl(
     );
   }
 
+  const mode: TravelMode = prefs.travelMode === 'walk' ? 'walk' : 'bike';
   const cobble = sanitizeNumberPct(
     prefs.cobblestoneAversion,
     DEFAULT_PREFS.cobblestoneAversion,
@@ -72,6 +73,7 @@ export function encodeStateToUrl(
     DEFAULT_PREFS.trafficLightAversion,
   );
 
+  url.searchParams.set('mode', mode);
   url.searchParams.set('cobble', String(cobble));
   url.searchParams.set('lights', String(lights));
   url.searchParams.set('pavers', prefs.avoidPavingStones ? '1' : '0');
@@ -85,6 +87,7 @@ export function decodeStateFromSearch(search: string): ShareableState | null {
   const params = new URLSearchParams(search);
   const ptsParam = params.get('pts');
   const hasPrefParams =
+    params.has('mode') ||
     params.has('cobble') ||
     params.has('lights') ||
     params.has('pavers') ||
@@ -130,6 +133,7 @@ export function decodeStateFromSearch(search: string): ShareableState | null {
   }
 
   const prefs: RoutingPrefs = {
+    travelMode: params.get('mode') === 'walk' ? 'walk' : 'bike',
     cobblestoneAversion: clampPct(
       params.get('cobble'),
       DEFAULT_PREFS.cobblestoneAversion,

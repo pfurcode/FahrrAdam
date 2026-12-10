@@ -10,7 +10,13 @@ export interface Waypoint {
   label: string;
 }
 
+export type TravelMode = 'bike' | 'walk';
+
+export type ColorSchemePreference = 'system' | 'light' | 'dark';
+
 export interface RoutingPrefs {
+  /** Travel mode: smooth bicycle routing or pedestrian/walking routing */
+  travelMode?: TravelMode;
   /** 0..100: Aversion to cobblestones, sett (Kopfsteinpflaster), rough surfaces, unpaved paths */
   cobblestoneAversion: number;
   /** 0..100: Aversion to traffic lights and signalized crossings */
@@ -19,7 +25,7 @@ export interface RoutingPrefs {
   avoidPavingStones: boolean;
   /** Whether to prefer quieter, lower-traffic streets */
   preferQuietStreets: boolean;
-  /** Whether to allow stairs/steps (usually false for smooth riding) */
+  /** Whether to allow stairs/steps (usually false for smooth riding / stroller-friendly walking) */
   allowSteps: boolean;
 }
 
@@ -27,6 +33,7 @@ export interface RiderPreset {
   id: string;
   name: string;
   description: string;
+  mode?: TravelMode;
   prefs: RoutingPrefs;
 }
 
@@ -62,6 +69,10 @@ export interface TrafficSignalCluster {
   nodeCount: number;
   distanceFromStartMeters: number;
   tags: string;
+  /** Whether detected directly on the routed way or via nearby OSM proximity check */
+  source?: 'route' | 'proximity';
+  /** Distance in meters from the route polyline for proximity-detected signals */
+  offsetMeters?: number;
 }
 
 export interface SurfaceStats {
@@ -137,6 +148,12 @@ export interface AnalyzedRoute {
   stoneAndPaverMeters: number;
   trafficLightJunctions: TrafficSignalCluster[];
   rawTrafficLightNodes: number;
+  /** Status of nearby OSM proximity signal enrichment */
+  proximitySignalsStatus?: 'idle' | 'enriched' | 'unavailable';
+  /** Number of additional junctions discovered via proximity check */
+  proximitySignalsAdded?: number;
+  /** Travel mode used to compute this route */
+  travelMode?: TravelMode;
   smoothnessScore: number; // 0..100
   profileUsed: string;
 }
@@ -158,12 +175,14 @@ export interface DemoRoute {
   id: string;
   name: string;
   subtitle: string;
+  recommendedMode?: TravelMode;
   from: { label: string; lng: number; lat: number };
   to: { label: string; lng: number; lat: number };
 }
 
 export interface ExportOptions {
   includeTurnWaypoints?: boolean;
+  includeTrafficSignals?: boolean;
 }
 
 export type MapContextAction = 'set-start' | 'add-via' | 'set-end';

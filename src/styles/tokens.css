@@ -44,6 +44,11 @@
   --brand-text-light: #ffffff;
   --brand-soft-light: rgba(0, 135, 90, 0.11);
   --brand-soft-border-light: rgba(0, 135, 90, 0.28);
+  --brand-glow-light: rgba(0, 135, 90, 0.28);
+
+  --proximity-bg-light: rgba(217, 119, 6, 0.14);
+  --proximity-text-light: #92400e;
+  --proximity-border-light: rgba(180, 83, 9, 0.32);
 
   --status-good-text-light: #047857;
   --status-warn-text-light: #b45309;
@@ -82,6 +87,11 @@
   --brand-text-dark: #04210d;
   --brand-soft-dark: rgba(48, 209, 88, 0.16);
   --brand-soft-border-dark: rgba(48, 209, 88, 0.36);
+  --brand-glow-dark: rgba(48, 209, 88, 0.3);
+
+  --proximity-bg-dark: rgba(251, 191, 36, 0.18);
+  --proximity-text-dark: #fcd34d;
+  --proximity-border-dark: rgba(252, 211, 77, 0.4);
 
   --status-good-text-dark: #34d399;
   --status-warn-text-dark: #fbbf24;
@@ -124,6 +134,10 @@
   --brand-text: var(--brand-text-light);
   --brand-soft: var(--brand-soft-light);
   --brand-soft-border: var(--brand-soft-border-light);
+  --brand-glow: var(--brand-glow-light);
+  --proximity-bg: var(--proximity-bg-light);
+  --proximity-text: var(--proximity-text-light);
+  --proximity-border: var(--proximity-border-light);
   --status-good-text: var(--status-good-text-light);
   --status-warn-text: var(--status-warn-text-light);
   --status-bad-text: var(--status-bad-text-light);
@@ -156,6 +170,10 @@
     --brand-text: var(--brand-text-dark);
     --brand-soft: var(--brand-soft-dark);
     --brand-soft-border: var(--brand-soft-border-dark);
+    --brand-glow: var(--brand-glow-dark);
+    --proximity-bg: var(--proximity-bg-dark);
+    --proximity-text: var(--proximity-text-dark);
+    --proximity-border: var(--proximity-border-dark);
     --status-good-text: var(--status-good-text-dark);
     --status-warn-text: var(--status-warn-text-dark);
     --status-bad-text: var(--status-bad-text-dark);
@@ -189,6 +207,10 @@
     --brand-text: light-dark(var(--brand-text-light), var(--brand-text-dark));
     --brand-soft: light-dark(var(--brand-soft-light), var(--brand-soft-dark));
     --brand-soft-border: light-dark(var(--brand-soft-border-light), var(--brand-soft-border-dark));
+    --brand-glow: light-dark(var(--brand-glow-light), var(--brand-glow-dark));
+    --proximity-bg: light-dark(var(--proximity-bg-light), var(--proximity-bg-dark));
+    --proximity-text: light-dark(var(--proximity-text-light), var(--proximity-text-dark));
+    --proximity-border: light-dark(var(--proximity-border-light), var(--proximity-border-dark));
     --status-good-text: light-dark(var(--status-good-text-light), var(--status-good-text-dark));
     --status-warn-text: light-dark(var(--status-warn-text-light), var(--status-warn-text-dark));
     --status-bad-text: light-dark(var(--status-bad-text-light), var(--status-bad-text-dark));
@@ -218,6 +240,65 @@
   -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Modern Web Guidance: user-selected Light / Dark override via <meta name="color-scheme"> */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+  --shadow-glass: var(--shadow-glass-dark);
+  --shadow-sheet: var(--shadow-sheet-dark);
+  --shadow-card: var(--shadow-card-dark);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+  --shadow-glass: var(--shadow-glass-light);
+  --shadow-sheet: var(--shadow-sheet-light);
+  --shadow-card: var(--shadow-card-light);
+}
+
+/* Pedestrian / Walk mode accent — crisp cobalt-indigo that stays high-contrast in sunlight */
+[data-travel-mode="walk"] {
+  --brand-light: #2563eb;
+  --brand-hover-light: #1d4ed8;
+  --brand-text-light: #ffffff;
+  --brand-soft-light: rgba(37, 99, 235, 0.11);
+  --brand-soft-border-light: rgba(37, 99, 235, 0.3);
+  --brand-glow-light: rgba(37, 99, 235, 0.28);
+
+  --brand-dark: #60a5fa;
+  --brand-hover-dark: #93c5fd;
+  --brand-text-dark: #061833;
+  --brand-soft-dark: rgba(96, 165, 250, 0.16);
+  --brand-soft-border-dark: rgba(96, 165, 250, 0.38);
+  --brand-glow-dark: rgba(96, 165, 250, 0.3);
+
+  --brand: var(--brand-light);
+  --brand-hover: var(--brand-hover-light);
+  --brand-text: var(--brand-text-light);
+  --brand-soft: var(--brand-soft-light);
+  --brand-soft-border: var(--brand-soft-border-light);
+  --brand-glow: var(--brand-glow-light);
+
+  @media (prefers-color-scheme: dark) {
+    --brand: var(--brand-dark);
+    --brand-hover: var(--brand-hover-dark);
+    --brand-text: var(--brand-text-dark);
+    --brand-soft: var(--brand-soft-dark);
+    --brand-soft-border: var(--brand-soft-border-dark);
+    --brand-glow: var(--brand-glow-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --brand: light-dark(var(--brand-light), var(--brand-dark));
+    --brand-hover: light-dark(var(--brand-hover-light), var(--brand-hover-dark));
+    --brand-text: light-dark(var(--brand-text-light), var(--brand-text-dark));
+    --brand-soft: light-dark(var(--brand-soft-light), var(--brand-soft-dark));
+    --brand-soft-border: light-dark(var(--brand-soft-border-light), var(--brand-soft-border-dark));
+    --brand-glow: light-dark(var(--brand-glow-light), var(--brand-glow-dark));
+  }
+
+  accent-color: var(--brand);
 }
 
 .fahrr-icon {

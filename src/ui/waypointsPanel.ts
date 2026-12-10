@@ -9,6 +9,12 @@ export interface WaypointsPanelCallbacks {
   onPickLocation?: (lngLat: LngLat) => void;
   onAnnounce?: (message: string) => void;
   onInputFocus?: (waypointId: string) => void;
+  /** Optional: fills Start (or the given waypoint) with current GPS location */
+  onUseMyLocation?: (waypointId: string) => void;
+  /** Optional: reverses start & destination order (falls back to built-in reverse if omitted) */
+  onReverseRoute?: () => void;
+  /** Optional: appends start as return destination to create a round-trip loop */
+  onMakeRoundTrip?: () => void;
 }
 
 interface RowState {
@@ -50,6 +56,8 @@ export class WaypointsPanel {
   private callbacks: WaypointsPanelCallbacks;
   private waypoints: Waypoint[] = [];
   private rows = new Map<string, RowState>();
+  private quickBar: HTMLDivElement | null = null;
+  private quickRoundTripBtn: HTMLButtonElement | null = null;
 
   constructor(container: HTMLElement, callbacks: WaypointsPanelCallbacks) {
     this.container = container;
@@ -109,7 +117,15 @@ export class WaypointsPanel {
         rowState.input.value = wp.label;
       }
 
-      if (!isStart && !isEnd) {
+      if (isStart && this.callbacks.onUseMyLocation) {
+        rowState.actionBtn.innerHTML = iconSvg('locate', 15);
+        rowState.actionBtn.title = 'Use my current location as start';
+        rowState.actionBtn.setAttribute('aria-label', 'Use my current location as start');
+        rowState.actionBtn.dataset['action'] = 'locate';
+        rowState.actionBtn.className = 'wp-action-btn wp-action-btn--locate';
+        rowState.actionBtn.hidden = false;
+        rowState.actionBtn.tabIndex = 0;
+      } else if (!isStart && !isEnd) {
         rowState.actionBtn.innerHTML = iconSvg('close', 14);
         rowState.actionBtn.title = 'Remove via point';
         rowState.actionBtn.setAttribute('aria-label', `Remove via point ${idx}`);
@@ -141,6 +157,8 @@ export class WaypointsPanel {
         this.container.insertBefore(rowState.row, currentChildAtIdx ?? null);
       }
     });
+
+    this.syncQuickActionsBar();
   }
 
   public focusWaypoint(waypointId: string): void {
@@ -153,7 +171,73 @@ export class WaypointsPanel {
       this.cancelSearch(rowState);
     }
     this.rows.clear();
+    this.quickBar = null;
+    this.quickRoundTripBtn = null;
     this.container.innerHTML = '';
+  }
+
+  private ensureQuickActionsBar(): void {
+    if (this.quickBar) return;
+
+    const bar = document.createElement('div');
+    bar.className = 'quick-route-actions';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Quick route actions');
+    bar.hidden = true;
+
+    const roundTripBtn = document.createElement('button');
+    roundTripBtn.type = 'button';
+    roundTripBtn.className = 'quick-action-chip';
+    roundTripBtn.innerHTML = `${iconSvg('repeat', 14)}<span>Round Trip</span>`;
+    roundTripBtn.title = 'Return back to start as a round-trip loop';
+    roundTripBtn.addEventListener('click', () => {
+      this.callbacks.onMakeRoundTrip?.();
+    });
+
+    bar.append(roundTripBtn);
+    this.container.append(bar);
+
+    this.quickBar = bar;
+    this.quickRoundTripBtn = roundTripBtn;
+  }
+
+  private syncQuickActionsBar(): void {
+    const validWaypoints = this.waypoints.filter(
+      (w) => Number.isFinite(w.lng) && Number.isFinite(w.lat),
+    );
+    const hasTwoValid = validWaypoints.length >= 2;
+    const first = validWaypoints[0];
+    const last = validWaypoints[validWaypoints.length - 1];
+    const isAlreadyLoop =
+      hasTwoValid &&
+      Math.abs(first.lng - last.lng) < 1e-5 &&
+      Math.abs(first.lat - last.lat) < 1e-5;
+
+    const showRoundTrip =
+      Boolean(this.callbacks.onMakeRoundTrip) &&
+      hasTwoValid &&
+      !isAlreadyLoop &&
+      this.waypoints.length < MAX_WAYPOINTS;
+
+    if (!showRoundTrip) {
+      if (this.quickBar) {
+        this.quickBar.hidden = true;
+      }
+      return;
+    }
+
+    this.ensureQuickActionsBar();
+    if (!this.quickBar || !this.quickRoundTripBtn) {
+      return;
+    }
+
+    this.quickRoundTripBtn.hidden = false;
+    this.quickBar.hidden = false;
+
+    // Keep quick action bar pinned after all waypoint rows
+    if (this.container.lastElementChild !== this.quickBar) {
+      this.container.append(this.quickBar);
+    }
   }
 
   private createRow(waypointId: string): RowState {
@@ -327,7 +411,9 @@ export class WaypointsPanel {
       const idx = this.waypoints.findIndex((w) => w.id === rowState.waypointId);
       if (idx === -1) return;
 
-      if (action === 'remove') {
+      if (action === 'locate') {
+        this.callbacks.onUseMyLocation?.(rowState.waypointId);
+      } else if (action === 'remove') {
         this.waypoints.splice(idx, 1);
         this.render(this.waypoints);
         this.callbacks.onChange(this.waypoints, true);

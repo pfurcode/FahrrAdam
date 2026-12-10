@@ -4,6 +4,7 @@ import type {
   AnalyzedSegment,
   LngLat,
   SurfaceCategory,
+  TravelMode,
   TurnInstruction,
 } from '../types';
 import type {
@@ -16,15 +17,45 @@ const METERS_PER_DEG_LAT = 111_320;
 const CONTINUITY_BACKWARD_METERS = 40;
 const CONTINUITY_FORWARD_METERS = 250;
 const CONTINUITY_CTE_TOLERANCE_METERS = 20;
-const OFF_ROUTE_ON_METERS = 45;
-const OFF_ROUTE_OFF_METERS = 30;
-const ARRIVE_DISTANCE_METERS = 25;
 const ARRIVE_PROGRESS_MIN = 0.85;
-const ARRIVE_RETAIN_DISTANCE_METERS = 40;
 const CUE_PASS_LOOKAHEAD_METERS = 8;
-const SURFACE_ALERT_LOOKAHEAD_METERS = 250;
-const TRAFFIC_LIGHT_LOOKAHEAD_METERS = 300;
-const DEFAULT_CYCLING_SPEED_MPS = 5.0;
+
+interface ModeThresholds {
+  fallbackSpeedMps: number;
+  offRouteOnMeters: number;
+  offRouteOffMeters: number;
+  arriveDistanceMeters: number;
+  arriveRetainDistanceMeters: number;
+  surfaceAlertLookaheadMeters: number;
+  trafficLightLookaheadMeters: number;
+  liveSpeedBlendMinMps: number;
+  liveHeadingMinSpeedMps: number;
+}
+
+const MODE_THRESHOLDS: Record<TravelMode, ModeThresholds> = {
+  bike: {
+    fallbackSpeedMps: 5.0, // ~18 km/h
+    offRouteOnMeters: 40,
+    offRouteOffMeters: 26,
+    arriveDistanceMeters: 25,
+    arriveRetainDistanceMeters: 40,
+    surfaceAlertLookaheadMeters: 250,
+    trafficLightLookaheadMeters: 180,
+    liveSpeedBlendMinMps: 1.5,
+    liveHeadingMinSpeedMps: 1.0,
+  },
+  walk: {
+    fallbackSpeedMps: 1.33, // ~4.8 km/h
+    offRouteOnMeters: 28,
+    offRouteOffMeters: 18,
+    arriveDistanceMeters: 16,
+    arriveRetainDistanceMeters: 28,
+    surfaceAlertLookaheadMeters: 140,
+    trafficLightLookaheadMeters: 100,
+    liveSpeedBlendMinMps: 0.5,
+    liveHeadingMinSpeedMps: 0.5,
+  },
+};
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -322,6 +353,8 @@ function segmentLengthMeters(seg: AnalyzedSegment): number {
  */
 export class NavigationEngine {
   private readonly route: AnalyzedRoute;
+  private readonly travelMode: TravelMode;
+  private readonly thresholds: ModeThresholds;
   private readonly cumDist: number[];
   private readonly totalDistanceMeters: number;
   private readonly cues: TurnInstruction[];
@@ -332,6 +365,8 @@ export class NavigationEngine {
 
   constructor(route: AnalyzedRoute) {
     this.route = route;
+    this.travelMode = route.travelMode ?? 'bike';
+    this.thresholds = MODE_THRESHOLDS[this.travelMode];
     this.cumDist = buildCumulativeDistances(route.coordinates ?? []);
     this.totalDistanceMeters = computeTotalDistanceMeters(route, this.cumDist);
     this.cues = normalizeTurnCues(route);
@@ -339,6 +374,10 @@ export class NavigationEngine {
 
   getRoute(): AnalyzedRoute {
     return this.route;
+  }
+
+  getTravelMode(): TravelMode {
+    return this.travelMode;
   }
 
   getTotalDistanceMeters(): number {
@@ -365,10 +404,10 @@ export class NavigationEngine {
 
     const crossTrackErrorMeters = snap.crossTrackErrorMeters;
     if (this.isOffRoute) {
-      if (crossTrackErrorMeters <= OFF_ROUTE_OFF_METERS) {
+      if (crossTrackErrorMeters <= this.thresholds.offRouteOffMeters) {
         this.isOffRoute = false;
       }
-    } else if (crossTrackErrorMeters > OFF_ROUTE_ON_METERS) {
+    } else if (crossTrackErrorMeters > this.thresholds.offRouteOnMeters) {
       this.isOffRoute = true;
     }
 
@@ -394,11 +433,11 @@ export class NavigationEngine {
     if (this.hasArrived) {
       this.hasArrived =
         !this.isOffRoute &&
-        remainingDistanceMeters <= ARRIVE_RETAIN_DISTANCE_METERS;
+        remainingDistanceMeters <= this.thresholds.arriveRetainDistanceMeters;
     } else {
       this.hasArrived =
         !this.isOffRoute &&
-        remainingDistanceMeters <= ARRIVE_DISTANCE_METERS &&
+        remainingDistanceMeters <= this.thresholds.arriveDistanceMeters &&
         progressFraction >= ARRIVE_PROGRESS_MIN;
     }
 
@@ -412,7 +451,7 @@ export class NavigationEngine {
     const headingDeg =
       typeof input.headingDeg === 'number' &&
       Number.isFinite(input.headingDeg) &&
-      (speedMps ?? 0) >= 1.0
+      (speedMps ?? 0) >= this.thresholds.liveHeadingMinSpeedMps
         ? normalizeDegrees(input.headingDeg)
         : snap.bearingDeg;
 
@@ -469,7 +508,7 @@ export class NavigationEngine {
         ? clamp(clampedDist / this.totalDistanceMeters, 0, 1)
         : 1;
     const arrived =
-      remainingDistanceMeters <= ARRIVE_DISTANCE_METERS &&
+      remainingDistanceMeters <= this.thresholds.arriveDistanceMeters &&
       progressFraction >= ARRIVE_PROGRESS_MIN;
 
     const validSpeedMps =
@@ -677,9 +716,9 @@ export class NavigationEngine {
       this.totalDistanceMeters > 0 && this.route.durationSeconds > 0
         ? this.route.durationSeconds *
           (remainingDistanceMeters / this.totalDistanceMeters)
-        : remainingDistanceMeters / DEFAULT_CYCLING_SPEED_MPS;
+        : remainingDistanceMeters / this.thresholds.fallbackSpeedMps;
 
-    if (speedMps !== null && speedMps >= 1.5) {
+    if (speedMps !== null && speedMps >= this.thresholds.liveSpeedBlendMinMps) {
       const liveRemaining = remainingDistanceMeters / speedMps;
       return Math.max(0, 0.5 * baselineRemaining + 0.5 * liveRemaining);
     }
@@ -749,7 +788,7 @@ export class NavigationEngine {
 
       const ahead = seg.startDistanceMeters - distanceAlongRouteMeters;
       if (ahead <= 0) continue;
-      if (ahead > SURFACE_ALERT_LOOKAHEAD_METERS) break;
+      if (ahead > this.thresholds.surfaceAlertLookaheadMeters) break;
 
       if (isHighPriorityRough(seg.category)) {
         bestHighIdx = i;
@@ -790,14 +829,31 @@ export class NavigationEngine {
 
     let nearest: number | null = null;
     for (const j of junctions) {
+      if (!Number.isFinite(j.distanceFromStartMeters)) continue;
       const delta = j.distanceFromStartMeters - distanceAlongRouteMeters;
-      if (delta > 0 && delta <= TRAFFIC_LIGHT_LOOKAHEAD_METERS) {
+      if (delta > 0 && delta <= this.thresholds.trafficLightLookaheadMeters) {
         if (nearest === null || delta < nearest) {
           nearest = delta;
         }
       }
     }
     return nearest;
+  }
+
+  private countRemainingTrafficLights(distanceAlongRouteMeters: number): number {
+    const junctions = this.route.trafficLightJunctions;
+    if (!Array.isArray(junctions) || junctions.length === 0) return 0;
+
+    let remaining = 0;
+    for (const j of junctions) {
+      if (
+        Number.isFinite(j.distanceFromStartMeters) &&
+        j.distanceFromStartMeters >= distanceAlongRouteMeters
+      ) {
+        remaining++;
+      }
+    }
+    return remaining;
   }
 
   private buildSnapshot(params: {
@@ -860,6 +916,9 @@ export class NavigationEngine {
     const upcomingTrafficLightMeters = this.findUpcomingTrafficLightMeters(
       params.distanceAlongRouteMeters,
     );
+    const remainingTrafficLightsCount = this.countRemainingTrafficLights(
+      params.distanceAlongRouteMeters,
+    );
 
     return {
       routeId: this.route.id,
@@ -888,6 +947,8 @@ export class NavigationEngine {
       currentSurface,
       upcomingSurfaceAlert,
       upcomingTrafficLightMeters,
+      remainingTrafficLightsCount,
+      travelMode: this.travelMode,
     };
   }
 }
