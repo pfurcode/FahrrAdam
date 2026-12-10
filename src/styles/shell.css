@@ -13,13 +13,18 @@
 html,
 body,
 #app {
+  position: fixed;
+  inset: 0;
   inline-size: 100%;
-  block-size: 100dvh;
+  max-inline-size: 100%;
+  block-size: 100%;
   margin: 0;
   padding: 0;
   background: var(--bg-canvas);
   color: var(--text-primary);
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
   overflow-wrap: break-word;
 }
 
@@ -170,9 +175,11 @@ textarea {
    -------------------------------------------------------------------------- */
 
 .app-shell {
-  position: relative;
-  inline-size: 100dvw;
-  block-size: 100dvh;
+  position: fixed;
+  inset: 0;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  block-size: 100%;
   overflow: hidden;
   background: var(--bg-canvas);
 }
@@ -181,6 +188,7 @@ textarea {
   position: relative;
   inline-size: 100%;
   block-size: 100%;
+  overflow: hidden;
 }
 
 #map {
@@ -188,6 +196,7 @@ textarea {
   inset: 0;
   inline-size: 100%;
   block-size: 100%;
+  touch-action: none;
 }
 
 /* Hide planning-mode chrome cleanly while Turn-by-Turn Navigation is active */
@@ -418,7 +427,9 @@ textarea {
   z-index: 30;
   display: flex;
   flex-direction: column;
-  block-size: calc(100dvh - max(1.25rem, var(--sat)) - 0.5rem);
+  inline-size: 100%;
+  max-inline-size: 100%;
+  block-size: var(--sheet-height, calc(100% - max(1.25rem, var(--sat)) - 0.5rem));
   scroll-margin-bottom: var(--sab);
   border-radius: var(--r-sheet) var(--r-sheet) 0 0;
   background: var(--bg-glass-strong);
@@ -440,8 +451,10 @@ textarea {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  padding-inline: 1rem;
-  padding-bottom: 0.65rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: max(0.95rem, var(--sal)) max(0.95rem, var(--sar));
+  padding-bottom: 0.55rem;
   border-bottom: 0.5px solid var(--border-color);
   touch-action: none;
   user-select: none;
@@ -454,8 +467,8 @@ textarea {
   align-items: center;
   justify-content: center;
   inline-size: 100%;
-  min-block-size: 26px;
-  padding: 0.5rem 0 0.35rem;
+  min-block-size: 22px;
+  padding: 0.42rem 0 0.22rem;
   margin: 0;
   border: 0;
   background: transparent;
@@ -530,20 +543,23 @@ textarea {
 .sheet-peek-bar {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
-  min-block-size: 3.3rem;
-  padding: 0.2rem 0 0.55rem;
+  gap: 0.6rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2.95rem;
+  padding: 0.1rem 0 0.45rem;
 }
 
 .sheet-peek-main {
   flex: 1 1 auto;
   min-inline-size: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: 0.16rem;
-  padding: 0.2rem 0.25rem;
+  gap: 0.14rem;
+  padding: 0.16rem 0.2rem;
   margin: 0;
   border: 0;
   border-radius: var(--r-sm);
@@ -733,11 +749,14 @@ textarea {
 .sidebar-scroll {
   flex: 1 1 auto;
   min-block-size: 0;
+  min-inline-size: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  padding: 0.9rem 1rem calc(1.35rem + var(--sab));
-  scroll-padding-bottom: calc(1.5rem + var(--sab));
+  padding: 0.72rem max(0.95rem, var(--sar)) calc(var(--sheet-offset-y, 0px) + 2.25rem + var(--sab)) max(0.95rem, var(--sal));
+  scroll-padding-bottom: calc(var(--sheet-offset-y, 0px) + 2.5rem + var(--sab));
   scrollbar-width: thin;
   transition: opacity var(--dur-fast) ease;
 }
@@ -795,14 +814,15 @@ textarea {
   text-align: center;
 }
 
-/* Desktop Floating Apple Maps Glass Panel (>= 860px) */
+/* Desktop & Landscape Phone Floating Apple Maps Glass Panel (>= 860px) */
 @media (min-width: 860px) {
   .sidebar {
     position: absolute;
-    inset-block: 12px;
-    inset-inline-start: 12px;
+    inset-block: max(12px, var(--sat)) max(12px, var(--sab));
+    inset-inline-start: max(12px, var(--sal));
     inset-inline-end: auto;
-    inline-size: 396px;
+    inline-size: clamp(320px, 38vw, 396px);
+    max-inline-size: calc(100% - 24px);
     block-size: auto;
     border-radius: 22px;
     border: 1px solid var(--border-color);
@@ -2144,12 +2164,15 @@ input[type="checkbox"][switch]:focus-visible {
 @media (pointer: coarse) {
   .btn,
   .btn--sm,
-  .ios-seg-btn,
   .wp-action-btn,
   .saved-route-del,
   .map-brand-help,
   .map-context-menu__item {
     min-block-size: 44px;
+  }
+
+  .ios-seg-btn {
+    min-block-size: 36px;
   }
 
   .btn--icon,

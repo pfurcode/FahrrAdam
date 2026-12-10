@@ -1805,7 +1805,35 @@ function bindEvents(): void {
 
   document.getElementById('btn-follow-gps')?.addEventListener('click', toggleGpsFollow);
 
-  window.addEventListener('resize', syncMapInsets);
+  const handleViewportChange = (): void => {
+    if (window.scrollX !== 0 || window.scrollY !== 0) {
+      window.scrollTo(0, 0);
+    }
+    syncMapInsets();
+  };
+
+  window.addEventListener('resize', handleViewportChange);
+  window.addEventListener('orientationchange', handleViewportChange);
+  window.visualViewport?.addEventListener('resize', handleViewportChange);
+  window.visualViewport?.addEventListener('scroll', handleViewportChange);
+
+  // Guard against accidental iOS Safari page pinch-zoom on UI chrome outside the map canvas
+  // and prevent Safari from leaving the document scrolled after dismissing the virtual keyboard.
+  const preventChromePinch = (e: Event): void => {
+    if (e.target instanceof Element && e.target.closest('#map')) return;
+    e.preventDefault();
+  };
+  document.addEventListener('gesturestart', preventChromePinch, { passive: false });
+  document.addEventListener('gesturechange', preventChromePinch, { passive: false });
+  document.addEventListener('focusout', () => {
+    window.setTimeout(() => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+      bottomSheet?.refresh();
+      syncMapInsets();
+    }, 80);
+  });
 
   // Non-conflicting global keyboard shortcuts
   document.addEventListener('keydown', (e) => {

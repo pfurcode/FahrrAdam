@@ -22,7 +22,7 @@ const DRAG_THRESHOLD_PX = 6;
 const FLICK_VELOCITY_PX_PER_MS = 0.42;
 const FAST_FLICK_VELOCITY_PX_PER_MS = 1.05;
 const RUBBER_BAND_LIMIT_PX = 64;
-const PEEK_CONTENT_FALLBACK_PX = 144;
+const PEEK_CONTENT_FALLBACK_PX = 118;
 
 const DETENT_ORDER: readonly SheetDetent[] = ['peek', 'half', 'full'];
 
@@ -85,7 +85,9 @@ export class BottomSheetController {
 
     this.handleBtnEl?.addEventListener('click', this.handleGrabberClick);
     window.addEventListener('resize', this.handleViewportResize);
+    window.addEventListener('orientationchange', this.handleViewportResize);
     window.visualViewport?.addEventListener('resize', this.handleViewportResize);
+    window.visualViewport?.addEventListener('scroll', this.handleViewportResize);
 
     // Apply initial detent synchronously without initial jump animation
     this.applyDetent(this.detent, false, true);
@@ -135,7 +137,9 @@ export class BottomSheetController {
 
     this.handleBtnEl?.removeEventListener('click', this.handleGrabberClick);
     window.removeEventListener('resize', this.handleViewportResize);
+    window.removeEventListener('orientationchange', this.handleViewportResize);
     window.visualViewport?.removeEventListener('resize', this.handleViewportResize);
+    window.visualViewport?.removeEventListener('scroll', this.handleViewportResize);
   }
 
   private getSafeAreaBottomPx(): number {
@@ -144,15 +148,21 @@ export class BottomSheetController {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   }
 
+  private getViewportHeightPx(): number {
+    const vv = window.visualViewport?.height;
+    const ih = window.innerHeight;
+    return Math.round(vv && vv > 0 ? Math.min(vv, ih) : ih);
+  }
+
   private getSheetHeightPx(): number {
-    const measured = this.sheetEl.offsetHeight;
-    if (measured > 120) return measured;
-    const vh = window.visualViewport?.height ?? window.innerHeight;
-    return Math.round(vh * 0.91);
+    const vh = this.getViewportHeightPx();
+    const targetFull = Math.max(260, Math.round(vh * 0.91));
+    this.sheetEl.style.setProperty('--sheet-height', `${targetFull}px`);
+    return targetFull;
   }
 
   private computeDetentVisibleHeights(): Record<SheetDetent, number> {
-    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const vh = this.getViewportHeightPx();
     const sheetH = this.getSheetHeightPx();
     const safeBottom = this.getSafeAreaBottomPx();
 
@@ -160,17 +170,17 @@ export class BottomSheetController {
     const handleEl = this.handleBtnEl;
     const peekBarEl = this.sheetEl.querySelector<HTMLElement>('.sheet-peek-bar');
     const measuredChrome =
-      (handleEl ? handleEl.offsetHeight : 28) +
-      (peekBarEl ? peekBarEl.offsetHeight : 88) +
-      20;
+      (handleEl ? handleEl.offsetHeight : 22) +
+      (peekBarEl ? peekBarEl.offsetHeight : 64) +
+      18;
 
     const desiredPeek = Math.max(PEEK_CONTENT_FALLBACK_PX, measuredChrome) + safeBottom;
-    const half = Math.round(Math.min(sheetH - 48, Math.max(desiredPeek + 84, vh * 0.5)));
+    const half = Math.round(Math.min(sheetH - 44, Math.max(desiredPeek + 110, vh * 0.56)));
     const peek = Math.round(Math.min(half - 56, desiredPeek));
 
     return {
-      peek: Math.max(112, peek),
-      half: Math.max(220, half),
+      peek: Math.max(106, peek),
+      half: Math.max(240, half),
       full: sheetH,
     };
   }
@@ -192,6 +202,8 @@ export class BottomSheetController {
     if (!this.isMobileViewport()) {
       this.sheetEl.classList.remove('is-dragging', 'is-no-transition');
       this.sheetEl.style.transform = '';
+      this.sheetEl.style.removeProperty('--sheet-height');
+      this.sheetEl.style.removeProperty('--sheet-offset-y');
       this.sheetEl.dataset['detent'] = 'desktop';
       this.handleBtnEl?.setAttribute('aria-expanded', 'true');
       if (forceNotify || prev !== detent) {
@@ -208,6 +220,7 @@ export class BottomSheetController {
     this.sheetEl.classList.remove('is-dragging');
     this.sheetEl.classList.toggle('is-no-transition', shouldSkipAnim);
     this.sheetEl.dataset['detent'] = detent;
+    this.sheetEl.style.setProperty('--sheet-offset-y', `${targetY}px`);
     this.sheetEl.style.transform = `translate3d(0, ${targetY}px, 0)`;
 
     if (shouldSkipAnim) {

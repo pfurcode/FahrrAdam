@@ -216,8 +216,8 @@
 
 .app-shell.is-navigating .map-stage {
   grid-area: 1 / 1;
-  inline-size: 100dvw;
-  block-size: 100dvh;
+  inline-size: 100%;
+  block-size: 100%;
 }
 
 /* ==========================================================================
