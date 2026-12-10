@@ -158,7 +158,7 @@ export class LegalDialog {
               <li><strong>CyclOSM / OpenStreetMap</strong> — optionale Fahrrad-Kartenkacheln</li>
               <li><strong>BRouter</strong> (<code>brouter.de</code>) — Fahrrad- &amp; Fußgänger-Routing</li>
               <li><strong>Photon by Komoot</strong> (<code>photon.komoot.io</code>) — Adresssuche &amp; Reverse-Geocoding</li>
-              <li><strong>Overpass API</strong> (<code>overpass-api.de</code>) — optionale Ampel-Näherungssuche</li>
+              <li><strong>Overpass API</strong> (<code>overpass-api.de</code> / <code>overpass.kumi.systems</code>) — optionale Ampel-Näherungssuche</li>
             </ul>
 
             <h3 class="legal-subheading">4. Ihre Rechte (Betroffenenrechte)</h3>

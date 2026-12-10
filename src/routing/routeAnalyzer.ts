@@ -169,9 +169,8 @@ export function isTrafficSignalNode(nodeTags: Record<string, string>): boolean {
   }
 
   if (
-    nodeTags['highway'] === 'crossing' &&
-    (nodeTags['crossing'] === 'traffic_signals' ||
-      nodeTags['crossing'] === 'pedestrian_signals')
+    nodeTags['crossing'] === 'traffic_signals' ||
+    nodeTags['crossing'] === 'pedestrian_signals'
   ) {
     return true;
   }

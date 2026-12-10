@@ -490,9 +490,12 @@ export class NavigationMapOverlay {
     }
 
     if (!this.riderMarker || !this.riderElement) {
+      const host = document.createElement('div');
+      host.className = 'map-marker-host';
       this.riderElement = createRiderPuckElement();
+      host.append(this.riderElement);
       this.riderMarker = new maplibregl.Marker({
-        element: this.riderElement,
+        element: host,
         anchor: 'center',
       })
         .setLngLat([pose.position.lng, pose.position.lat])

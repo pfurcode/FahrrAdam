@@ -809,11 +809,14 @@ export class MapController {
   public setGpsLocation(lngLat: LngLat, centerMap = false): void {
     if (this.destroyed) return;
     if (!this.gpsMarker) {
+      const host = document.createElement('div');
+      host.className = 'map-marker-host';
       const el = document.createElement('div');
       el.className = 'gps-dot';
       el.setAttribute('role', 'img');
       el.setAttribute('aria-label', 'Your current GPS position');
-      this.gpsMarker = new maplibregl.Marker({ element: el })
+      host.append(el);
+      this.gpsMarker = new maplibregl.Marker({ element: host, anchor: 'center' })
         .setLngLat([lngLat.lng, lngLat.lat])
         .addTo(this.map);
     } else {
@@ -846,6 +849,8 @@ export class MapController {
       const roleName = isStart ? 'Start' : isEnd ? 'Destination' : `Via point ${index}`;
       const labelText = wp.label.trim() || `${wp.lat.toFixed(4)}, ${wp.lng.toFixed(4)}`;
 
+      const host = document.createElement('div');
+      host.className = 'map-marker-host';
       const el = document.createElement('button');
       el.type = 'button';
       el.className = `fahrr-marker ${
@@ -859,8 +864,13 @@ export class MapController {
         ev.stopPropagation();
         this.closeContextMenu(false);
       });
+      host.append(el);
 
-      const marker = new maplibregl.Marker({ element: el, draggable: true })
+      const marker = new maplibregl.Marker({
+        element: host,
+        anchor: 'center',
+        draggable: true,
+      })
         .setLngLat([wp.lng, wp.lat])
         .addTo(this.map);
 
@@ -1699,6 +1709,8 @@ export class MapController {
       if (!Number.isFinite(cluster.lng) || !Number.isFinite(cluster.lat)) continue;
 
       const info = buildSignalDisplayInfo(cluster);
+      const host = document.createElement('div');
+      host.className = 'map-marker-host';
       const el = document.createElement('button');
       el.type = 'button';
       el.className = `signal-marker ${
@@ -1739,7 +1751,8 @@ export class MapController {
         });
       });
 
-      const marker = new maplibregl.Marker({ element: el })
+      host.append(el);
+      const marker = new maplibregl.Marker({ element: host, anchor: 'center' })
         .setLngLat([cluster.lng, cluster.lat])
         .addTo(this.map);
       this.signalMarkers.push(marker);

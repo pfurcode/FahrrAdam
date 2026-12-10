@@ -34,7 +34,7 @@ Measured live against OpenStreetMap data via `brouter.de` with default settings:
   - **Concrete pavers, quieter streets & steps toggles**: Optionally penalize `surface=paving_stones` (*Gehwegplatten*), steer away from high-traffic arterials via `consider_traffic`, and control stair/step avoidance.
 - **Nearby OSM Traffic Light Detection & Surface Breakdown**
   - Color-coded route segments (**Emerald** = smooth asphalt/concrete, **Amber** = paving stones, **Red** = cobblestone/sett/rough, **Orange** = unpaved/gravel, **Slate** = untagged in OSM) with click/tap inspection of raw OSM tags.
-  - Combines direct route-node detection with an **Overpass proximity check (within 24 m)** to catch traffic lights mapped on adjacent carriageways or separate sidepaths, clustering multi-node crossings within 35 m into single intersections.
+  - Combines direct route-node detection with an **Overpass proximity check (within 30 m)** to catch traffic lights mapped on adjacent carriageways or separate sidepaths, clustering multi-node crossings within 35 m into single intersections.
   - Computes a 0–100 **Smoothness Score**, interactive elevation & grade chart, and OsmAnd-style turn instructions (`timode=3`).
 - **On-Bike Turn-by-Turn Navigation HUD**
   - Full-screen glove-friendly navigation mode with live GPS tracking (plus built-in route simulator), real-time speed/pace, live ETA clock, remaining traffic lights counter, proactive upcoming traffic-light & rough-surface alerts, and Web Speech voice + haptic guidance.
@@ -67,7 +67,7 @@ Open http://localhost:5173/ in your browser (or open the LAN URL printed by Vite
 | Command | Description |
 | --- | --- |
 | `npm run dev` | Start Vite dev server with HMR (exposed on LAN via `host: true`) |
-| `npm test` | Run the Vitest unit test suite (130+ tests across 13 suites) |
+| `npm test` | Run the Vitest unit test suite (140+ tests across 16 suites) |
 | `npm run build` | Type-check with `tsc` and build the production bundle into `dist/` |
 | `npm run preview` | Preview the production build locally |
 
@@ -115,7 +115,7 @@ FahrrAdam/
 │   │   ├── profileBuilder.ts        # Custom BRouter bike & walk .brf generator & weights
 │   │   ├── brouterClient.ts         # BRouter API client with caching & retry
 │   │   ├── routeAnalyzer.ts         # Surface breakdown, signal clustering, elevation, turns
-│   │   ├── trafficSignalEnricher.ts # Overpass 24 m proximity traffic-signal enrichment
+│   │   ├── trafficSignalEnricher.ts # Overpass 30 m proximity traffic-signal enrichment
 │   │   ├── geocoder.ts              # Photon OSM place search & reverse geocoding
 │   │   └── gpxExport.ts             # GPX 1.1 & GeoJSON export (turns & signal waypoints)
 │   ├── ui/
@@ -146,7 +146,7 @@ FahrrAdam/
 - **Map Data:** [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL)
 - **Routing Engine:** [BRouter](https://brouter.de/) (`brouter.de` public instance)
 - **Geocoding:** [Photon](https://photon.komoot.io/) by Komoot
-- **Nearby Traffic Signals:** [Overpass API](https://overpass-api.de/) (optional 24 m proximity enrichment)
+- **Nearby Traffic Signals:** [Overpass API](https://overpass-api.de/) (optional 30 m proximity enrichment)
 - **Vector Basemap:** [OpenFreeMap](https://openfreemap.org/) (`liberty` & `dark` styles)
 - **Cycling Overlay Basemap:** [CyclOSM](https://www.cyclosm.org/)
 

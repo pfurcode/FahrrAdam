@@ -175,26 +175,33 @@ describe('mergeProximitySignalsIntoRoute', () => {
     expect(enriched.smoothnessScore).toBe(existingRoute.smoothnessScore);
   });
 
-  it('ignores distant side-street signals (> 24m away)', () => {
+  it('catches traffic lights up to 30m away on wide multi-lane arterials and ignores distant side-street signals (> 30m)', () => {
     const route = makeMockRoute();
     const osmSignals: OsmSignalNode[] = [
       {
+        id: 300,
+        lng: 9.994,
+        lat: offsetNorthLat(53.55, 27), // 27m away -> wide multi-lane intersection, caught within 30m
+        tags: { traffic_signals: 'signal' },
+      },
+      {
         id: 301,
         lng: 9.995,
-        lat: offsetNorthLat(53.55, 35), // 35m away -> outside default 24m radius
+        lat: offsetNorthLat(53.55, 42), // 42m away -> outside default 30m radius
         tags: { highway: 'traffic_signals' },
       },
       {
         id: 302,
         lng: 9.997,
-        lat: offsetNorthLat(53.55, -28), // 28m south -> outside default 24m radius
+        lat: offsetNorthLat(53.55, -36), // 36m south -> outside default 30m radius
         tags: { 'crossing:signals': 'yes' },
       },
     ];
 
     const enriched = mergeProximitySignalsIntoRoute(route, osmSignals);
-    expect(enriched.trafficLightJunctions).toHaveLength(0);
-    expect(enriched.proximitySignalsAdded).toBe(0);
+    expect(enriched.trafficLightJunctions).toHaveLength(1);
+    expect(enriched.trafficLightJunctions[0].offsetMeters).toBe(27);
+    expect(enriched.proximitySignalsAdded).toBe(1);
     expect(enriched.proximitySignalsStatus).toBe('enriched');
   });
 

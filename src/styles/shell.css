@@ -2366,6 +2366,13 @@ input[type="checkbox"][switch]:focus-visible {
   }
 }
 
+/* Neutral MapLibre Marker Host — NEVER set position/transform/transition here
+   so MapLibre's position:absolute + per-frame translate() never drifts on zoom/pan */
+.map-marker-host {
+  display: grid;
+  place-items: center;
+}
+
 /* Waypoint A / Via / B Markers */
 .fahrr-marker {
   display: grid;

@@ -49,8 +49,8 @@ const OVERPASS_ENDPOINTS = [
   'https://overpass.kumi.systems/api/interpreter',
 ] as const;
 
-const OVERPASS_TIMEOUT_MS = 8_000;
-const BBOX_PADDING_METERS = 40;
+const OVERPASS_TIMEOUT_MS = 12_000;
+const BBOX_PADDING_METERS = 50;
 const MAX_BBOX_SPAN_DEG = 0.6;
 const CACHE_GRID_DEG = 0.002;
 const MAX_CACHE_ENTRIES = 50;
@@ -223,11 +223,14 @@ function buildOverpassQuery(bbox: BBox): string {
   const n = bbox.north.toFixed(5);
   const e = bbox.east.toFixed(5);
   return [
-    '[out:json][timeout:8];',
+    '[out:json][timeout:10];',
     '(',
     `  node["highway"="traffic_signals"](${s},${w},${n},${e});`,
+    `  node["traffic_signals"]["traffic_signals"!="no"](${s},${w},${n},${e});`,
+    `  node["crossing"="traffic_signals"](${s},${w},${n},${e});`,
     `  node["highway"="crossing"]["crossing"~"^(traffic_signals|pedestrian_signals)$"](${s},${w},${n},${e});`,
     `  node["crossing:signals"~"^(yes|separate|dedicated)$"](${s},${w},${n},${e});`,
+    `  node["bicycle_signals"="yes"](${s},${w},${n},${e});`,
     ');',
     'out body;',
   ].join('\n');
@@ -372,7 +375,7 @@ export async function fetchNearbyOsmTrafficSignals(
 export function mergeProximitySignalsIntoRoute(
   route: AnalyzedRoute,
   osmSignals: OsmSignalNode[],
-  proximityRadiusMeters = 24,
+  proximityRadiusMeters = 30,
   clusterRadiusMeters = 35,
 ): AnalyzedRoute {
   if (route.coordinates.length === 0) {
