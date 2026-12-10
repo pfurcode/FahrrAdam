@@ -1,5 +1,6 @@
 import { haversineMeters } from '../routing/routeAnalyzer';
 import type { AnalyzedRoute, ElevationPoint, SurfaceCategory } from '../types';
+import { iconSvg } from '../ui/icons';
 import { escapeHtml, formatDistance } from '../utils/html';
 
 export interface ElevationChartCallbacks {
@@ -9,20 +10,28 @@ export interface ElevationChartCallbacks {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const VIEW_W = 360;
-const VIEW_H = 114;
+const VIEW_H = 122;
 const PAD_LEFT = 36;
 const PAD_RIGHT = 10;
-const PAD_TOP = 10;
-const PAD_BOTTOM = 20;
+const PAD_TOP = 12;
+const PAD_BOTTOM = 22;
 const PLOT_W = VIEW_W - PAD_LEFT - PAD_RIGHT;
 const PLOT_H = VIEW_H - PAD_TOP - PAD_BOTTOM;
+
+const ALL_CATEGORIES: readonly SurfaceCategory[] = [
+  'smooth',
+  'paving_stones',
+  'cobblestone',
+  'unpaved',
+  'unknown',
+];
 
 const SURFACE_CSS_COLOR: Record<SurfaceCategory, string> = {
   smooth: 'var(--surface-smooth, #10b981)',
   paving_stones: 'var(--surface-pavers, #f59e0b)',
   cobblestone: 'var(--surface-cobble, #ef4444)',
   unpaved: 'var(--surface-unpaved, #d97706)',
-  unknown: 'var(--surface-unknown, #64748b)',
+  unknown: 'var(--surface-unknown, #8e8e93)',
 };
 
 const SURFACE_SHORT_LABELS: Record<SurfaceCategory, string> = {
@@ -32,6 +41,10 @@ const SURFACE_SHORT_LABELS: Record<SurfaceCategory, string> = {
   unpaved: 'Unpaved',
   unknown: 'Untagged',
 };
+
+const IDLE_READOUT_TEXT = 'Scrub profile to inspect on map';
+
+let nextChartInstanceId = 1;
 
 function ensureElevationFallbackStyles(): void {
   if (typeof document === 'undefined') return;
@@ -43,64 +56,56 @@ function ensureElevationFallbackStyles(): void {
 :where(.elevation-chart) {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.5rem;
+  padding: 0.85rem;
+  border-radius: var(--r-md, 0.95rem);
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-color, rgba(17, 19, 21, 0.09));
 }
-:where(.elevation-chart__summary) {
+:where(.elevation-chart__header) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.3rem 0.65rem;
-  font-size: 0.74rem;
-  color: var(--text-secondary, #4a6069);
-  font-variant-numeric: tabular-nums;
+  gap: 0.35rem 0.6rem;
+}
+:where(.elevation-chart__title-group) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary, #111315);
 }
 :where(.elevation-chart__metrics) {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.45rem;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary, #5c6370);
 }
 :where(.elevation-chart__metric strong) {
-  color: var(--text-primary, #102026);
+  color: var(--text-primary, #111315);
   font-weight: 700;
 }
-:where(.elevation-chart__readout) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.35rem;
-  min-block-size: 1.45rem;
-  padding: 0.22rem 0.5rem;
-  border-radius: 0.45rem;
-  background: var(--bg-surface, #ffffff);
-  border: 1px solid var(--border-color, #d7e2e6);
-  font-size: 0.73rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary, #4a6069);
-}
-:where(.elevation-chart__readout--active) {
-  color: var(--text-primary, #102026);
-}
-:where(.elevation-chart__surface-pill) {
+:where(.elevation-chart__grade-badge) {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  font-weight: 600;
-}
-:where(.elevation-chart__swatch) {
-  inline-size: 0.52rem;
-  block-size: 0.52rem;
-  border-radius: 999px;
-  flex-shrink: 0;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  background: var(--bg-subtle, #e9eaef);
+  color: var(--text-primary, #111315);
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 :where(.elevation-chart__svg-wrap) {
   position: relative;
-  border-radius: 0.6rem;
-  background: var(--bg-surface, #ffffff);
-  border: 1px solid var(--border-color, #d7e2e6);
-  padding: 0.2rem 0.15rem 0.1rem;
+  border-radius: 0.65rem;
+  background: var(--bg-surface, #f2f2f7);
+  padding: 0.25rem 0.2rem 0.1rem;
   touch-action: pan-y;
 }
 :where(.elevation-chart__svg) {
@@ -109,41 +114,74 @@ function ensureElevationFallbackStyles(): void {
   block-size: auto;
   cursor: crosshair;
   outline: none;
-  border-radius: 0.45rem;
+  border-radius: 0.5rem;
 }
 :where(.elevation-chart__svg:focus-visible) {
-  outline: 2px solid var(--brand, #0f766e);
+  outline: 2px solid var(--brand, #00875a);
   outline-offset: 2px;
 }
 :where(.elevation-chart__grid) {
-  stroke: var(--border-color, #d7e2e6);
+  stroke: var(--border-color, rgba(17, 19, 21, 0.09));
   stroke-width: 1;
   stroke-dasharray: 2 3;
 }
 :where(.elevation-chart__axis-label) {
-  fill: var(--text-secondary, #4a6069);
+  fill: var(--text-tertiary, #868e9a);
   font-size: 9px;
   font-family: inherit;
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
 :where(.elevation-chart__crosshair-line) {
-  stroke: var(--text-secondary, #4a6069);
+  stroke: var(--text-secondary, #5c6370);
   stroke-width: 1.25;
-  stroke-dasharray: 3 2;
+  stroke-dasharray: 2.5 2.5;
+  pointer-events: none;
+}
+:where(.elevation-chart__crosshair-halo) {
   pointer-events: none;
 }
 :where(.elevation-chart__crosshair-dot) {
-  stroke: var(--bg-surface, #ffffff);
+  stroke: var(--bg-card, #ffffff);
   stroke-width: 2;
   pointer-events: none;
 }
+:where(.elevation-chart__readout) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-block-size: 1.75rem;
+  padding: 0.26rem 0.65rem;
+  border-radius: 9999px;
+  background: var(--bg-surface, #f2f2f7);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary, #5c6370);
+}
+:where(.elevation-chart__readout--active) {
+  color: var(--text-primary, #111315);
+}
+:where(.elevation-chart__surface-pill) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  font-weight: 600;
+}
+:where(.elevation-chart__swatch) {
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
 :where(.elevation-chart__empty) {
   font-size: 0.78rem;
-  color: var(--text-secondary, #4a6069);
-  padding: 0.55rem 0.65rem;
-  border-radius: 0.6rem;
-  border: 1px dashed var(--border-color, #d7e2e6);
+  color: var(--text-secondary, #5c6370);
+  padding: 0.75rem;
+  border-radius: var(--r-md, 0.95rem);
+  background: var(--bg-card, #ffffff);
+  border: 1px dashed var(--border-color, rgba(17, 19, 21, 0.14));
   text-align: center;
 }
 `;
@@ -236,6 +274,7 @@ export function findNearestIndexByDistance(
 export class ElevationChart {
   private container: HTMLElement;
   private callbacks: ElevationChartCallbacks;
+  private readonly instanceId: number;
   private points: ElevationPoint[] = [];
   private minDist = 0;
   private distSpan = 1;
@@ -244,6 +283,7 @@ export class ElevationChart {
 
   private svgEl: SVGSVGElement | null = null;
   private crosshairLine: SVGLineElement | null = null;
+  private crosshairHalo: SVGCircleElement | null = null;
   private crosshairDot: SVGCircleElement | null = null;
   private readoutEl: HTMLDivElement | null = null;
   private activeIndex: number | null = null;
@@ -342,6 +382,7 @@ export class ElevationChart {
     ensureElevationFallbackStyles();
     this.container = container;
     this.callbacks = callbacks;
+    this.instanceId = nextChartInstanceId++;
   }
 
   public render(route: AnalyzedRoute): void {
@@ -354,9 +395,10 @@ export class ElevationChart {
     if (this.points.length < 2) {
       this.svgEl = null;
       this.crosshairLine = null;
+      this.crosshairHalo = null;
       this.crosshairDot = null;
       this.readoutEl = null;
-      this.container.innerHTML = `<div class="elevation-chart__empty">No elevation data available for this route.</div>`;
+      this.container.innerHTML = `<div class="elevation-chart__empty">No elevation profile available for this route.</div>`;
       return;
     }
 
@@ -381,7 +423,7 @@ export class ElevationChart {
       this.yMin = mid - 2;
       this.ySpan = 4;
     } else {
-      const pad = rawSpan * 0.12;
+      const pad = rawSpan * 0.14;
       this.yMin = rawMin - pad;
       this.ySpan = Math.max(4, rawSpan + pad * 2);
     }
@@ -406,20 +448,23 @@ export class ElevationChart {
     const root = document.createElement('div');
     root.className = 'elevation-chart';
 
-    // Header summary
-    const summary = document.createElement('div');
-    summary.className = 'elevation-chart__summary';
-    summary.innerHTML =
-      `<span class="elevation-chart__metrics">` +
-      `<span class="elevation-chart__metric" title="Total climb">↗ <strong>+${ascend} m</strong></span>` +
-      `<span class="elevation-chart__metric" title="Total descent">↘ <strong>−${descend} m</strong></span>` +
-      `<span class="elevation-chart__metric" title="Elevation range">${minEle}–${maxEle} m</span>` +
+    // Refined iOS card header
+    const header = document.createElement('div');
+    header.className = 'elevation-chart__header';
+    header.innerHTML =
+      `<span class="elevation-chart__title-group">` +
+      `${iconSvg('mountain', 15, 'elevation-chart__title-icon')}` +
+      `<span class="elevation-chart__title">Elevation</span>` +
       `</span>` +
+      `<span class="elevation-chart__metrics">` +
+      `<span class="elevation-chart__metric elevation-chart__metric--ascend" title="Total climb (${minEle}–${maxEle} m)"><strong>+${ascend} m</strong></span>` +
+      `<span class="elevation-chart__metric elevation-chart__metric--descend" title="Total descent">−${descend} m</span>` +
       (Math.abs(maxGrade) >= 0.5
-        ? `<span class="elevation-chart__metric" title="Steepest uphill grade">Max <strong>${escapeHtml(
+        ? `<span class="elevation-chart__grade-badge" title="Steepest uphill grade">Max ${escapeHtml(
             formatGrade(maxGrade),
-          )}</strong></span>`
-        : '');
+          )}</span>`
+        : '') +
+      `</span>`;
 
     // SVG plot container
     const svgWrap = document.createElement('div');
@@ -427,12 +472,12 @@ export class ElevationChart {
     const svg = this.buildSvg(maxDist);
     svgWrap.append(svg);
 
-    // Visual readout bar (keyboard screen-reader announcements are handled by SVG role="slider" aria-valuetext)
+    // Live scrub readout pill (screen-reader announcements are handled by SVG role="slider" aria-valuetext)
     const readout = document.createElement('div');
     readout.className = 'elevation-chart__readout';
-    readout.textContent = 'Hover or scrub elevation profile to inspect on map';
+    readout.textContent = IDLE_READOUT_TEXT;
 
-    root.append(summary, svgWrap, readout);
+    root.append(header, svgWrap, readout);
     this.container.replaceChildren(root);
 
     this.svgEl = svg;
@@ -463,11 +508,16 @@ export class ElevationChart {
     this.points = [];
     this.svgEl = null;
     this.crosshairLine = null;
+    this.crosshairHalo = null;
     this.crosshairDot = null;
     this.readoutEl = null;
     this.activeIndex = null;
     this.isPointerDown = false;
     this.container.replaceChildren();
+  }
+
+  private gradientId(cat: SurfaceCategory): string {
+    return `fahrr-elev-grad-${this.instanceId}-${cat}`;
   }
 
   private mapX(distanceMeters: number): number {
@@ -495,6 +545,32 @@ export class ElevationChart {
       `Elevation profile over ${formatDistance(maxDist)}. Use left and right arrow keys to inspect.`,
     );
 
+    // Vertical soft area gradients per surface category
+    const defs = document.createElementNS(SVG_NS, 'defs');
+    for (const cat of ALL_CATEGORIES) {
+      const color = SURFACE_CSS_COLOR[cat];
+      const grad = document.createElementNS(SVG_NS, 'linearGradient');
+      grad.setAttribute('id', this.gradientId(cat));
+      grad.setAttribute('x1', '0');
+      grad.setAttribute('y1', '0');
+      grad.setAttribute('x2', '0');
+      grad.setAttribute('y2', '1');
+
+      const stopTop = document.createElementNS(SVG_NS, 'stop');
+      stopTop.setAttribute('offset', '0%');
+      stopTop.setAttribute('stop-color', color);
+      stopTop.setAttribute('stop-opacity', '0.34');
+
+      const stopBottom = document.createElementNS(SVG_NS, 'stop');
+      stopBottom.setAttribute('offset', '100%');
+      stopBottom.setAttribute('stop-color', color);
+      stopBottom.setAttribute('stop-opacity', '0.02');
+
+      grad.append(stopTop, stopBottom);
+      defs.append(grad);
+    }
+    svg.append(defs);
+
     const baselineY = PAD_TOP + PLOT_H;
     const yTicks = [
       { y: PAD_TOP, label: `${Math.round(this.yMin + this.ySpan)}m` },
@@ -503,9 +579,15 @@ export class ElevationChart {
     ];
 
     // Gridlines and Y-axis ticks
-    for (const tick of yTicks) {
+    for (let i = 0; i < yTicks.length; i++) {
+      const tick = yTicks[i];
       const line = document.createElementNS(SVG_NS, 'line');
-      line.setAttribute('class', 'elevation-chart__grid');
+      line.setAttribute(
+        'class',
+        i === yTicks.length - 1
+          ? 'elevation-chart__grid elevation-chart__grid--baseline'
+          : 'elevation-chart__grid',
+      );
       line.setAttribute('x1', String(PAD_LEFT));
       line.setAttribute('x2', String(PAD_LEFT + PLOT_W));
       line.setAttribute('y1', tick.y.toFixed(1));
@@ -514,7 +596,7 @@ export class ElevationChart {
 
       const text = document.createElementNS(SVG_NS, 'text');
       text.setAttribute('class', 'elevation-chart__axis-label');
-      text.setAttribute('x', String(PAD_LEFT - 5));
+      text.setAttribute('x', String(PAD_LEFT - 6));
       text.setAttribute('y', (tick.y + 3).toFixed(1));
       text.setAttribute('text-anchor', 'end');
       text.textContent = tick.label;
@@ -535,7 +617,7 @@ export class ElevationChart {
       const text = document.createElementNS(SVG_NS, 'text');
       text.setAttribute('class', 'elevation-chart__axis-label');
       text.setAttribute('x', tick.x.toFixed(1));
-      text.setAttribute('y', String(VIEW_H - 4));
+      text.setAttribute('y', String(VIEW_H - 5));
       text.setAttribute('text-anchor', tick.anchor);
       text.textContent = tick.label;
       svg.append(text);
@@ -557,10 +639,9 @@ export class ElevationChart {
       }
     }
 
-    // Render subtle area fills first, then crisp strokes on top
+    // Render soft vertical gradient area fills first, then crisp strokes on top
     for (const run of runs) {
       if (run.pts.length < 2) continue;
-      const color = SURFACE_CSS_COLOR[run.category] ?? SURFACE_CSS_COLOR.unknown;
       const firstX = this.mapX(run.pts[0].distanceMeters);
       const lastX = this.mapX(run.pts[run.pts.length - 1].distanceMeters);
 
@@ -579,8 +660,7 @@ export class ElevationChart {
           1,
         )},${baselineY.toFixed(1)} Z`,
       );
-      areaPath.setAttribute('fill', color);
-      areaPath.setAttribute('fill-opacity', '0.18');
+      areaPath.setAttribute('fill', `url(#${this.gradientId(run.category)})`);
       areaPath.setAttribute('stroke', 'none');
       svg.append(areaPath);
     }
@@ -600,26 +680,33 @@ export class ElevationChart {
       strokePath.setAttribute('d', lineCmds);
       strokePath.setAttribute('fill', 'none');
       strokePath.setAttribute('stroke', color);
-      strokePath.setAttribute('stroke-width', '2.2');
+      strokePath.setAttribute('stroke-width', '2.4');
       strokePath.setAttribute('stroke-linecap', 'round');
       strokePath.setAttribute('stroke-linejoin', 'round');
       svg.append(strokePath);
     }
 
-    // Crosshair vertical line + highlight dot (hidden when idle)
+    // Crosshair vertical rule + glowing halo + crisp white-ringed dot (hidden when idle)
     const crosshairLine = document.createElementNS(SVG_NS, 'line');
     crosshairLine.setAttribute('class', 'elevation-chart__crosshair-line');
     crosshairLine.setAttribute('y1', String(PAD_TOP));
     crosshairLine.setAttribute('y2', String(baselineY));
     crosshairLine.setAttribute('visibility', 'hidden');
 
+    const crosshairHalo = document.createElementNS(SVG_NS, 'circle');
+    crosshairHalo.setAttribute('class', 'elevation-chart__crosshair-halo');
+    crosshairHalo.setAttribute('r', '7.5');
+    crosshairHalo.setAttribute('fill-opacity', '0.24');
+    crosshairHalo.setAttribute('visibility', 'hidden');
+
     const crosshairDot = document.createElementNS(SVG_NS, 'circle');
     crosshairDot.setAttribute('class', 'elevation-chart__crosshair-dot');
     crosshairDot.setAttribute('r', '4.2');
     crosshairDot.setAttribute('visibility', 'hidden');
 
-    svg.append(crosshairLine, crosshairDot);
+    svg.append(crosshairLine, crosshairHalo, crosshairDot);
     this.crosshairLine = crosshairLine;
+    this.crosshairHalo = crosshairHalo;
     this.crosshairDot = crosshairDot;
 
     return svg;
@@ -681,6 +768,12 @@ export class ElevationChart {
       this.crosshairLine.setAttribute('x2', x.toFixed(1));
       this.crosshairLine.setAttribute('visibility', 'visible');
     }
+    if (this.crosshairHalo) {
+      this.crosshairHalo.setAttribute('cx', x.toFixed(1));
+      this.crosshairHalo.setAttribute('cy', y.toFixed(1));
+      this.crosshairHalo.setAttribute('fill', color);
+      this.crosshairHalo.setAttribute('visibility', 'visible');
+    }
     if (this.crosshairDot) {
       this.crosshairDot.setAttribute('cx', x.toFixed(1));
       this.crosshairDot.setAttribute('cy', y.toFixed(1));
@@ -701,11 +794,15 @@ export class ElevationChart {
     if (this.readoutEl) {
       this.readoutEl.classList.add('elevation-chart__readout--active');
       this.readoutEl.innerHTML =
-        `<span><strong>${escapeHtml(formatDistance(pt.distanceMeters))}</strong> · ${Math.round(
-          pt.elevationMeters,
-        )} m · ${escapeHtml(formatGrade(pt.gradePercent))}</span>` +
+        `<span class="elevation-chart__readout-main">` +
+        `<strong>${escapeHtml(formatDistance(pt.distanceMeters))}</strong>` +
+        `<span class="elevation-chart__readout-sep" aria-hidden="true">·</span>` +
+        `<span>${Math.round(pt.elevationMeters)} m</span>` +
+        `<span class="elevation-chart__readout-sep" aria-hidden="true">·</span>` +
+        `<span>${escapeHtml(formatGrade(pt.gradePercent))}</span>` +
+        `</span>` +
         `<span class="elevation-chart__surface-pill">` +
-        `<span class="elevation-chart__swatch" style="background:${color}"></span>` +
+        `<span class="elevation-chart__swatch" style="background:${color}" aria-hidden="true"></span>` +
         `<span>${escapeHtml(surfaceLabel)}</span>` +
         `</span>`;
     }
@@ -722,12 +819,15 @@ export class ElevationChart {
     if (this.crosshairLine) {
       this.crosshairLine.setAttribute('visibility', 'hidden');
     }
+    if (this.crosshairHalo) {
+      this.crosshairHalo.setAttribute('visibility', 'hidden');
+    }
     if (this.crosshairDot) {
       this.crosshairDot.setAttribute('visibility', 'hidden');
     }
     if (this.readoutEl) {
       this.readoutEl.classList.remove('elevation-chart__readout--active');
-      this.readoutEl.textContent = 'Hover or scrub elevation profile to inspect on map';
+      this.readoutEl.textContent = IDLE_READOUT_TEXT;
     }
 
     if (emit && hadActive) {

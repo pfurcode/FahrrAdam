@@ -1,0 +1,227 @@
+/* FahrrAdam — iOS-First Design System Tokens & Materials (Modern Web Guidance) */
+
+:root {
+  /* Safe-area insets for iPhone Dynamic Island, notch & Home Indicator */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+
+  /* Radii — iOS concentric hierarchy */
+  --r-xs: 0.5rem;
+  --r-sm: 0.75rem;
+  --r-md: 0.95rem;
+  --r-lg: 1.25rem;
+  --r-sheet: 1.5rem;
+  --r-pill: 9999px;
+
+  /* Motion — iOS fluid spring curves */
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-med: 280ms;
+  --dur-sheet: 360ms;
+
+  /* Light palette — Apple HIG grouped system surfaces + Signal Emerald */
+  --bg-canvas-light: #f2f2f7;
+  --bg-surface-light: #f2f2f7;
+  --bg-card-light: #ffffff;
+  --bg-subtle-light: #e9eaef;
+  --bg-elevated-light: rgba(252, 252, 254, 0.84);
+  --bg-glass-light: rgba(255, 255, 255, 0.78);
+  --bg-glass-strong-light: rgba(248, 248, 250, 0.92);
+
+  --text-primary-light: #111315;
+  --text-secondary-light: #5c6370;
+  --text-tertiary-light: #868e9a;
+
+  --border-light: rgba(17, 19, 21, 0.09);
+  --border-strong-light: rgba(17, 19, 21, 0.16);
+  --specular-light: rgba(255, 255, 255, 0.85);
+
+  --brand-light: #00875a;
+  --brand-hover-light: #006e49;
+  --brand-text-light: #ffffff;
+  --brand-soft-light: rgba(0, 135, 90, 0.11);
+  --brand-soft-border-light: rgba(0, 135, 90, 0.28);
+
+  --status-good-text-light: #047857;
+  --status-warn-text-light: #b45309;
+  --status-bad-text-light: #c81e1e;
+  --status-good-bg-light: rgba(16, 185, 129, 0.13);
+  --status-warn-bg-light: rgba(245, 158, 11, 0.14);
+  --status-bad-bg-light: rgba(239, 68, 68, 0.12);
+
+  --shadow-glass-light: 0 8px 28px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-sheet-light: 0 -10px 36px rgba(15, 23, 42, 0.14), 0 -1px 0 rgba(17, 19, 21, 0.06);
+  --shadow-card-light: 0 1px 2px rgba(15, 23, 42, 0.04);
+
+  --slider-track-light: rgba(17, 19, 21, 0.14);
+  --scrollbar-track-light: transparent;
+  --scrollbar-thumb-light: rgba(17, 19, 21, 0.22);
+
+  /* Dark palette — Apple HIG dark grouped surfaces + Vibrant Emerald */
+  --bg-canvas-dark: #0b0d0e;
+  --bg-surface-dark: #14171a;
+  --bg-card-dark: #1d2126;
+  --bg-subtle-dark: #262b32;
+  --bg-elevated-dark: rgba(24, 28, 32, 0.82);
+  --bg-glass-dark: rgba(22, 26, 30, 0.78);
+  --bg-glass-strong-dark: rgba(20, 23, 27, 0.92);
+
+  --text-primary-dark: #f4f6f8;
+  --text-secondary-dark: #9ba5b1;
+  --text-tertiary-dark: #6e7885;
+
+  --border-dark: rgba(255, 255, 255, 0.1);
+  --border-strong-dark: rgba(255, 255, 255, 0.18);
+  --specular-dark: rgba(255, 255, 255, 0.12);
+
+  --brand-dark: #30d158;
+  --brand-hover-dark: #4de071;
+  --brand-text-dark: #04210d;
+  --brand-soft-dark: rgba(48, 209, 88, 0.16);
+  --brand-soft-border-dark: rgba(48, 209, 88, 0.36);
+
+  --status-good-text-dark: #34d399;
+  --status-warn-text-dark: #fbbf24;
+  --status-bad-text-dark: #ff6b6b;
+  --status-good-bg-dark: rgba(52, 211, 153, 0.16);
+  --status-warn-bg-dark: rgba(251, 191, 36, 0.16);
+  --status-bad-bg-dark: rgba(255, 107, 107, 0.16);
+
+  --shadow-glass-dark: 0 10px 32px rgba(0, 0, 0, 0.48), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sheet-dark: 0 -14px 44px rgba(0, 0, 0, 0.56), 0 -1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-card-dark: 0 1px 3px rgba(0, 0, 0, 0.25);
+
+  --slider-track-dark: rgba(255, 255, 255, 0.18);
+  --scrollbar-track-dark: transparent;
+  --scrollbar-thumb-dark: rgba(255, 255, 255, 0.22);
+
+  /* Surface quality data-viz palette (consistent across map, bar, elevation & HUD) */
+  --surface-smooth: #10b981;
+  --surface-pavers: #f59e0b;
+  --surface-cobble: #ef4444;
+  --surface-unpaved: #d97706;
+  --surface-unknown: #8e8e93;
+
+  /* Resolved semantic tokens (light default + dark media fallback + light-dark()) */
+  --bg-canvas: var(--bg-canvas-light);
+  --bg-surface: var(--bg-surface-light);
+  --bg-card: var(--bg-card-light);
+  --bg-subtle: var(--bg-subtle-light);
+  --bg-elevated: var(--bg-elevated-light);
+  --bg-glass: var(--bg-glass-light);
+  --bg-glass-strong: var(--bg-glass-strong-light);
+  --text-primary: var(--text-primary-light);
+  --text-secondary: var(--text-secondary-light);
+  --text-tertiary: var(--text-tertiary-light);
+  --border-color: var(--border-light);
+  --border-strong: var(--border-strong-light);
+  --specular-line: var(--specular-light);
+  --brand: var(--brand-light);
+  --brand-hover: var(--brand-hover-light);
+  --brand-text: var(--brand-text-light);
+  --brand-soft: var(--brand-soft-light);
+  --brand-soft-border: var(--brand-soft-border-light);
+  --status-good-text: var(--status-good-text-light);
+  --status-warn-text: var(--status-warn-text-light);
+  --status-bad-text: var(--status-bad-text-light);
+  --status-good-bg: var(--status-good-bg-light);
+  --status-warn-bg: var(--status-warn-bg-light);
+  --status-bad-bg: var(--status-bad-bg-light);
+  --shadow-glass: var(--shadow-glass-light);
+  --shadow-sheet: var(--shadow-sheet-light);
+  --shadow-card: var(--shadow-card-light);
+  --slider-track: var(--slider-track-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+
+  @media (prefers-color-scheme: dark) {
+    --bg-canvas: var(--bg-canvas-dark);
+    --bg-surface: var(--bg-surface-dark);
+    --bg-card: var(--bg-card-dark);
+    --bg-subtle: var(--bg-subtle-dark);
+    --bg-elevated: var(--bg-elevated-dark);
+    --bg-glass: var(--bg-glass-dark);
+    --bg-glass-strong: var(--bg-glass-strong-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-secondary: var(--text-secondary-dark);
+    --text-tertiary: var(--text-tertiary-dark);
+    --border-color: var(--border-dark);
+    --border-strong: var(--border-strong-dark);
+    --specular-line: var(--specular-dark);
+    --brand: var(--brand-dark);
+    --brand-hover: var(--brand-hover-dark);
+    --brand-text: var(--brand-text-dark);
+    --brand-soft: var(--brand-soft-dark);
+    --brand-soft-border: var(--brand-soft-border-dark);
+    --status-good-text: var(--status-good-text-dark);
+    --status-warn-text: var(--status-warn-text-dark);
+    --status-bad-text: var(--status-bad-text-dark);
+    --status-good-bg: var(--status-good-bg-dark);
+    --status-warn-bg: var(--status-warn-bg-dark);
+    --status-bad-bg: var(--status-bad-bg-dark);
+    --shadow-glass: var(--shadow-glass-dark);
+    --shadow-sheet: var(--shadow-sheet-dark);
+    --shadow-card: var(--shadow-card-dark);
+    --slider-track: var(--slider-track-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
+    --bg-surface: light-dark(var(--bg-surface-light), var(--bg-surface-dark));
+    --bg-card: light-dark(var(--bg-card-light), var(--bg-card-dark));
+    --bg-subtle: light-dark(var(--bg-subtle-light), var(--bg-subtle-dark));
+    --bg-elevated: light-dark(var(--bg-elevated-light), var(--bg-elevated-dark));
+    --bg-glass: light-dark(var(--bg-glass-light), var(--bg-glass-dark));
+    --bg-glass-strong: light-dark(var(--bg-glass-strong-light), var(--bg-glass-strong-dark));
+    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+    --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
+    --text-tertiary: light-dark(var(--text-tertiary-light), var(--text-tertiary-dark));
+    --border-color: light-dark(var(--border-light), var(--border-dark));
+    --border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
+    --specular-line: light-dark(var(--specular-light), var(--specular-dark));
+    --brand: light-dark(var(--brand-light), var(--brand-dark));
+    --brand-hover: light-dark(var(--brand-hover-light), var(--brand-hover-dark));
+    --brand-text: light-dark(var(--brand-text-light), var(--brand-text-dark));
+    --brand-soft: light-dark(var(--brand-soft-light), var(--brand-soft-dark));
+    --brand-soft-border: light-dark(var(--brand-soft-border-light), var(--brand-soft-border-dark));
+    --status-good-text: light-dark(var(--status-good-text-light), var(--status-good-text-dark));
+    --status-warn-text: light-dark(var(--status-warn-text-light), var(--status-warn-text-dark));
+    --status-bad-text: light-dark(var(--status-bad-text-light), var(--status-bad-text-dark));
+    --status-good-bg: light-dark(var(--status-good-bg-light), var(--status-good-bg-dark));
+    --status-warn-bg: light-dark(var(--status-warn-bg-light), var(--status-warn-bg-dark));
+    --status-bad-bg: light-dark(var(--status-bad-bg-light), var(--status-bad-bg-dark));
+    --slider-track: light-dark(var(--slider-track-light), var(--slider-track-dark));
+    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+  }
+
+  color-scheme: light dark;
+  accent-color: var(--brand);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    'SF Pro Text',
+    'SF Pro Display',
+    system-ui,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  line-height: 1.42;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fahrr-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}

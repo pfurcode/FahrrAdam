@@ -4,8 +4,8 @@
   "description": "Bicycle navigation powered by OpenStreetMap & BRouter that avoids cobblestones, rough paving, and traffic lights.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0b1316",
-  "theme_color": "#0f766e",
+  "background_color": "#0b0d0e",
+  "theme_color": "#00875a",
   "orientation": "any",
   "icons": [
     {

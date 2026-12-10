@@ -13,6 +13,7 @@ import type {
   TurnInstruction,
   Waypoint,
 } from '../types';
+import { iconSvg } from '../ui/icons';
 import { escapeHtml, formatDistance } from '../utils/html';
 import { NavigationMapOverlay } from './navigationLayer';
 
@@ -344,6 +345,7 @@ export class MapController {
   private isHoveringComparisonRoute = false;
   private topInsetPx: number | null = null;
   private bottomInsetPx: number | null = null;
+  private leftInsetPx: number | null = null;
   private callbacks: MapCallbacks;
   private colorSchemeMedia: MediaQueryList;
   private reducedMotionMedia: MediaQueryList;
@@ -666,6 +668,14 @@ export class MapController {
       return;
     }
     this.bottomInsetPx = Math.round(px);
+  }
+
+  public setLeftInset(px: number): void {
+    if (!Number.isFinite(px) || px < 0) {
+      this.leftInsetPx = null;
+      return;
+    }
+    this.leftInsetPx = Math.round(px);
   }
 
   public setGpsLocation(lngLat: LngLat, centerMap = false): void {
@@ -1563,7 +1573,7 @@ export class MapController {
       const el = document.createElement('button');
       el.type = 'button';
       el.className = 'signal-marker';
-      el.textContent = '🚦';
+      el.innerHTML = iconSvg('traffic-light', 13);
 
       const nodeSummary = `${cluster.nodeCount} OSM signal node${
         cluster.nodeCount > 1 ? 's' : ''
@@ -1707,7 +1717,11 @@ export class MapController {
     } else {
       const topPad =
         this.topInsetPx !== null ? Math.max(56, Math.min(this.topInsetPx, 160)) : 64;
-      padding = { top: topPad, right: 56, bottom: 64, left: 56 };
+      const leftPad =
+        this.leftInsetPx !== null
+          ? Math.max(56, Math.min(this.leftInsetPx, Math.round(window.innerWidth * 0.55)))
+          : 56;
+      padding = { top: topPad, right: 56, bottom: 64, left: leftPad };
     }
 
     this.map.fitBounds(bounds, {

@@ -7,7 +7,6 @@ import type {
   RoutingPrefs,
   SurfaceCategory,
   TurnInstruction,
-  TurnManeuver,
 } from '../types';
 import {
   escapeHtml,
@@ -15,6 +14,8 @@ import {
   formatDistance,
   formatDuration,
 } from '../utils/html';
+import { iconSvg } from './icons';
+import { getManeuverSvg } from './navigationHud';
 
 export interface ResultsPanelState {
   loading: boolean;
@@ -42,6 +43,9 @@ export interface ResultsPanelCallbacks {
   onRetry?: () => void;
 }
 
+const GAUGE_RADIUS = 24;
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS;
+
 const SURFACE_CATEGORIES: ReadonlyArray<{
   key: SurfaceCategory;
   label: string;
@@ -50,7 +54,7 @@ const SURFACE_CATEGORIES: ReadonlyArray<{
 }> = [
   {
     key: 'smooth',
-    label: 'Smooth asphalt/concrete',
+    label: 'Smooth asphalt & concrete',
     shortLabel: 'Smooth',
     swatch: 'var(--surface-smooth)',
   },
@@ -62,13 +66,13 @@ const SURFACE_CATEGORIES: ReadonlyArray<{
   },
   {
     key: 'cobblestone',
-    label: 'Cobblestone / rough',
+    label: 'Cobblestone & rough',
     shortLabel: 'Cobblestone',
     swatch: 'var(--surface-cobble)',
   },
   {
     key: 'unpaved',
-    label: 'Unpaved / gravel',
+    label: 'Unpaved & gravel',
     shortLabel: 'Unpaved',
     swatch: 'var(--surface-unpaved)',
   },
@@ -80,38 +84,16 @@ const SURFACE_CATEGORIES: ReadonlyArray<{
   },
 ];
 
-function maneuverIcon(maneuver: TurnManeuver): string {
-  switch (maneuver) {
-    case 'turn-left':
-      return '↰';
-    case 'slight-left':
-    case 'keep-left':
-      return '↖';
-    case 'sharp-left':
-      return '↙';
-    case 'turn-right':
-      return '↱';
-    case 'slight-right':
-    case 'keep-right':
-      return '↗';
-    case 'sharp-right':
-      return '↘';
-    case 'u-turn':
-      return '↺';
-    case 'roundabout':
-      return '◎';
-    case 'arrive':
-      return '🏁';
-    default:
-      return '↑';
-  }
+interface SavingsSummary {
+  headline: string;
+  note: string | null;
 }
 
-function buildSavingsText(
+function buildSavingsSummary(
   smooth: AnalyzedRoute,
   standard: AnalyzedRoute,
   prefs: RoutingPrefs,
-): string {
+): SavingsSummary {
   const savedCobble = Math.round(
     standard.surfaceStats.cobblestone - smooth.surfaceStats.cobblestone,
   );
@@ -123,37 +105,51 @@ function buildSavingsText(
   const deltaDist = Math.round(smooth.distanceMeters - standard.distanceMeters);
 
   const wins: string[] = [];
-  if (savedCobble > 10) wins.push(`${formatDistance(savedCobble)} fewer cobblestones`);
+  if (savedCobble > 10) wins.push(`${formatDistance(savedCobble)} cobblestones`);
   if (savedPavers > 50 && prefs.avoidPavingStones) {
-    wins.push(`${formatDistance(savedPavers)} fewer paving stones`);
+    wins.push(`${formatDistance(savedPavers)} pavers`);
   }
   if (savedLights > 0) {
-    wins.push(`${savedLights} fewer traffic light${savedLights === 1 ? '' : 's'}`);
+    wins.push(`${savedLights} light${savedLights === 1 ? '' : 's'}`);
   }
 
   if (wins.length === 0) {
-    if (smooth.surfaceStats.cobblestone < 10 && smooth.trafficLightJunctions.length <= 3) {
-      return 'Already a very smooth, low-signal route — standard and FahrrAdam routes are nearly identical.';
+    if (
+      smooth.surfaceStats.cobblestone < 10 &&
+      smooth.trafficLightJunctions.length <= 3
+    ) {
+      return {
+        headline: 'Already a smooth, low-signal route',
+        note: 'Smooth and Standard routes match closely',
+      };
     }
-    return `Smoothness score ${smooth.smoothnessScore}/100 (${formatDistance(
-      smooth.surfaceStats.cobblestone,
-    )} cobblestone, ${smooth.trafficLightJunctions.length} traffic lights).`;
+    return {
+      headline: 'Balanced urban bike route',
+      note: `${formatDistance(smooth.surfaceStats.cobblestone)} cobble · ${smooth.trafficLightJunctions.length} lights`,
+    };
   }
 
-  const detourNote =
+  const note =
     deltaDist > 20
-      ? ` for +${formatDistance(deltaDist)}`
+      ? `+${formatDistance(deltaDist)} detour`
       : deltaDist < -20
-        ? ` and ${formatDistance(Math.abs(deltaDist))} shorter`
-        : ' with virtually no extra distance';
+        ? `${formatDistance(Math.abs(deltaDist))} shorter`
+        : 'Virtually no extra distance';
 
-  return `✨ Avoided ${wins.join(' & ')}${detourNote}.`;
+  return {
+    headline: `Avoided ${wins.join(' & ')}`,
+    note,
+  };
 }
 
 interface ComparisonDom {
   root: HTMLDivElement;
-  scoreBadge: HTMLSpanElement;
-  savingsBanner: HTMLDivElement;
+  gauge: HTMLDivElement;
+  gaugeArc: SVGCircleElement;
+  gaugeValue: HTMLSpanElement;
+  heroEyebrow: HTMLSpanElement;
+  savingsHeadline: HTMLParagraphElement;
+  savingsNote: HTMLParagraphElement;
   deltaPills: HTMLDivElement;
   tabSmooth: HTMLButtonElement;
   tabSmoothMetric: HTMLSpanElement;
@@ -165,20 +161,27 @@ interface ComparisonDom {
   statCobble: HTMLSpanElement;
   statCobbleHint: HTMLSpanElement;
   statLights: HTMLSpanElement;
-  statScore: HTMLSpanElement;
+  statSmoothPct: HTMLSpanElement;
   statClimb: HTMLSpanElement;
   surfaceBar: HTMLDivElement;
   barSegments: Map<SurfaceCategory, HTMLSpanElement>;
-  legendButtons: Map<SurfaceCategory, { btn: HTMLButtonElement; val: HTMLSpanElement }>;
+  legendButtons: Map<
+    SurfaceCategory,
+    { btn: HTMLButtonElement; dist: HTMLSpanElement; pct: HTMLSpanElement }
+  >;
   highlightBar: HTMLDivElement;
+  highlightSwatch: HTMLSpanElement;
   highlightLabel: HTMLSpanElement;
   highlightJumpBtn: HTMLButtonElement;
-  coverageNote: HTMLParagraphElement;
+  highlightJumpText: HTMLSpanElement;
+  coverageNote: HTMLSpanElement;
   elevationHost: HTMLDivElement;
   cuesDetails: HTMLDetailsElement;
-  cuesSummary: HTMLElement;
+  cuesCount: HTMLSpanElement;
   cuesList: HTMLDivElement;
   btnFavorite: HTMLButtonElement;
+  favIcon: HTMLSpanElement;
+  favLabel: HTMLSpanElement;
 }
 
 export class ResultsPanel {
@@ -189,6 +192,7 @@ export class ResultsPanel {
   private elevationChart: ElevationChart | null = null;
   private currentState: ResultsPanelState | null = null;
   private lastRenderedRouteRef: AnalyzedRoute | null = null;
+  private lastFavoritedState: boolean | null = null;
   private pinnedCategory: SurfaceCategory | null = null;
   private hoveredCategory: SurfaceCategory | null = null;
   private lastFocusedSegment: { index: number; total: number } | null = null;
@@ -211,9 +215,27 @@ export class ResultsPanel {
       this.hideComparison();
       this.statusSlot.hidden = false;
       this.statusSlot.innerHTML = `
-        <div class="status-banner">
-          <progress aria-label="Calculating route" class="loading-spinner"></progress>
-          <span>Calculating smooth route &amp; comparing against standard bike routing…</span>
+        <div class="results-state-card results-state-card--loading" role="status" aria-live="polite">
+          <div class="loading-header">
+            <progress aria-label="Calculating route" class="loading-spinner"></progress>
+            <div class="loading-copy">
+              <span class="loading-title">Finding the smoothest route…</span>
+              <span class="loading-sub">Comparing surface quality &amp; signals</span>
+            </div>
+          </div>
+          <div class="skeleton-stack" aria-hidden="true">
+            <div class="skeleton-hero">
+              <span class="skeleton-circle"></span>
+              <div class="skeleton-lines">
+                <span class="skeleton-bar skeleton-bar--wide"></span>
+                <span class="skeleton-bar skeleton-bar--mid"></span>
+              </div>
+            </div>
+            <div class="skeleton-tabs">
+              <span class="skeleton-card"></span>
+              <span class="skeleton-card"></span>
+            </div>
+          </div>
         </div>
       `;
       return;
@@ -224,13 +246,16 @@ export class ResultsPanel {
       this.clearHighlight();
       this.statusSlot.hidden = false;
       this.statusSlot.innerHTML = `
-        <div class="status-banner status-banner--error" role="alert">
-          <span class="error-banner-text">⚠️ ${escapeHtml(state.error)}</span>
-          ${
-            this.callbacks.onRetry
-              ? '<button type="button" class="btn btn--sm error-retry-btn" id="btn-retry-route">↻ Retry</button>'
-              : ''
-          }
+        <div class="results-state-card results-state-card--error" role="alert">
+          <span class="state-icon state-icon--error" aria-hidden="true">${iconSvg('alert', 18)}</span>
+          <div class="state-body">
+            <p class="error-banner-text">${escapeHtml(state.error)}</p>
+            ${
+              this.callbacks.onRetry
+                ? `<button type="button" class="error-retry-btn" id="btn-retry-route">${iconSvg('refresh', 14)}<span>Retry</span></button>`
+                : ''
+            }
+          </div>
         </div>
       `;
       this.statusSlot
@@ -246,8 +271,11 @@ export class ResultsPanel {
       this.clearHighlight();
       this.statusSlot.hidden = false;
       this.statusSlot.innerHTML = `
-        <div class="status-banner">
-          Pick a Hamburg demo above, search any address worldwide, or tap the map to place Start &amp; Destination.
+        <div class="results-state-card results-state-card--empty">
+          <span class="state-icon state-icon--empty" aria-hidden="true">${iconSvg('route', 22)}</span>
+          <p class="empty-state-text">
+            Tap the map, search an address, or pick a Hamburg ride to compare routes.
+          </p>
         </div>
       `;
       return;
@@ -266,25 +294,55 @@ export class ResultsPanel {
     const total = Math.max(1, active.distanceMeters);
 
     // Auto-clear pinned category if the newly active route has 0 m of that category
-    if (this.pinnedCategory !== null && active.surfaceStats[this.pinnedCategory] <= 0) {
+    if (
+      this.pinnedCategory !== null &&
+      active.surfaceStats[this.pinnedCategory] <= 0
+    ) {
       this.clearHighlight();
     }
 
-    dom.scoreBadge.textContent = `Score ${active.smoothnessScore}/100`;
-    dom.savingsBanner.textContent = buildSavingsText(smooth, standard, state.prefs);
+    // 1. Hero Circular Smoothness Gauge + Savings Summary
+    const score = Math.max(0, Math.min(100, Math.round(active.smoothnessScore)));
+    const scoreTone = score >= 75 ? 'good' : score >= 55 ? 'warn' : 'bad';
+    const dashOffset = GAUGE_CIRCUMFERENCE * (1 - score / 100);
+
+    dom.gauge.className = `score-gauge score-gauge--${scoreTone}`;
+    dom.gauge.setAttribute('aria-label', `Smoothness score ${score} out of 100`);
+    dom.gaugeArc.style.strokeDashoffset = dashOffset.toFixed(2);
+    dom.gaugeValue.textContent = String(score);
+
+    dom.heroEyebrow.textContent =
+      state.activeRouteId === 'smooth'
+        ? 'FahrrAdam Smooth'
+        : 'Standard Bike';
+
+    const savings = buildSavingsSummary(smooth, standard, state.prefs);
+    dom.savingsHeadline.textContent = savings.headline;
+    if (savings.note) {
+      dom.savingsNote.hidden = false;
+      dom.savingsNote.textContent = savings.note;
+    } else {
+      dom.savingsNote.hidden = true;
+    }
 
     this.renderDeltaPills(dom.deltaPills, smooth, standard);
 
-    // Route tabs (updated in-place so active button keeps keyboard focus!)
-    dom.tabSmooth.setAttribute('aria-pressed', String(state.activeRouteId === 'smooth'));
+    // 2. Route Selector Cards (in-place updates preserve keyboard focus!)
+    dom.tabSmooth.setAttribute(
+      'aria-pressed',
+      String(state.activeRouteId === 'smooth'),
+    );
     dom.tabSmoothMetric.textContent = `${formatDistance(smooth.distanceMeters)} · ${formatDuration(smooth.durationSeconds)}`;
     dom.tabSmoothSub.textContent = `${Math.round(smooth.surfaceStats.cobblestone)} m cobble · ${smooth.trafficLightJunctions.length} lights`;
 
-    dom.tabStandard.setAttribute('aria-pressed', String(state.activeRouteId === 'standard'));
+    dom.tabStandard.setAttribute(
+      'aria-pressed',
+      String(state.activeRouteId === 'standard'),
+    );
     dom.tabStandardMetric.textContent = `${formatDistance(standard.distanceMeters)} · ${formatDuration(standard.durationSeconds)}`;
     dom.tabStandardSub.textContent = `${Math.round(standard.surfaceStats.cobblestone)} m cobble · ${standard.trafficLightJunctions.length} lights`;
 
-    // Key stats with WCAG AA high-contrast text classes
+    // 3. 4-Tile Ride Metrics Grid
     const cobbleMeters = active.surfaceStats.cobblestone;
     const cobbleClass =
       cobbleMeters < 25
@@ -292,10 +350,15 @@ export class ResultsPanel {
         : cobbleMeters < 200
           ? 'stat-value--warn'
           : 'stat-value--bad';
-    const scoreClass =
-      active.smoothnessScore >= 75
+
+    const smoothPct = Math.max(
+      0,
+      Math.min(100, Math.round((active.surfaceStats.smooth / total) * 100)),
+    );
+    const smoothPctClass =
+      smoothPct >= 75
         ? 'stat-value--good'
-        : active.smoothnessScore >= 55
+        : smoothPct >= 50
           ? 'stat-value--warn'
           : 'stat-value--bad';
 
@@ -304,18 +367,18 @@ export class ResultsPanel {
     const hasCobble = cobbleMeters > 0;
     dom.statCobbleBtn.disabled = !hasCobble;
     dom.statCobbleBtn.title = hasCobble
-      ? 'Click to highlight and jump to cobblestone segments on the map'
+      ? 'Tap to highlight and jump to cobblestone segments on the map'
       : 'No cobblestone segments on this route';
     dom.statCobbleHint.hidden = !hasCobble;
 
     dom.statLights.textContent = String(active.trafficLightJunctions.length);
 
-    dom.statScore.textContent = `${active.smoothnessScore}/100`;
-    dom.statScore.className = `stat-value ${scoreClass}`;
+    dom.statSmoothPct.textContent = `${smoothPct}%`;
+    dom.statSmoothPct.className = `stat-value ${smoothPctClass}`;
 
-    dom.statClimb.textContent = `↗ ${Math.round(active.ascendMeters)} m`;
+    dom.statClimb.textContent = `+${Math.round(active.ascendMeters)} m`;
 
-    // Visual-only surface stacked bar + interactive legend (patched in-place to preserve focus)
+    // 4. Surface Quality Breakdown Card (patched in-place to preserve focus)
     const barSummaryParts: string[] = [];
     for (const c of SURFACE_CATEGORIES) {
       const meters = active.surfaceStats[c.key];
@@ -324,10 +387,12 @@ export class ResultsPanel {
       if (segSpan) {
         if (pct <= 0.1) {
           segSpan.hidden = true;
-          segSpan.style.width = '0%';
+          segSpan.style.flexGrow = '0';
+          segSpan.style.flexBasis = '0%';
         } else {
           segSpan.hidden = false;
-          segSpan.style.width = `${pct.toFixed(2)}%`;
+          segSpan.style.flexGrow = pct.toFixed(2);
+          segSpan.style.flexBasis = '0%';
           segSpan.title = `${c.label}: ${formatDistance(meters)} (${Math.round(pct)}%)`;
           barSummaryParts.push(`${c.shortLabel} ${Math.round(pct)}%`);
         }
@@ -335,10 +400,12 @@ export class ResultsPanel {
 
       const legendEntry = dom.legendButtons.get(c.key);
       if (legendEntry) {
-        const showItem = meters > 0 || c.key === 'smooth' || c.key === 'cobblestone';
+        const showItem =
+          meters > 0 || c.key === 'smooth' || c.key === 'cobblestone';
         legendEntry.btn.hidden = !showItem;
         legendEntry.btn.disabled = meters <= 0;
-        legendEntry.val.textContent = `${formatDistance(meters)} (${Math.round(pct)}%)`;
+        legendEntry.dist.textContent = formatDistance(meters);
+        legendEntry.pct.textContent = `${Math.round(pct)}%`;
       }
     }
     dom.surfaceBar.setAttribute(
@@ -350,23 +417,31 @@ export class ResultsPanel {
 
     this.syncHighlightClasses();
 
-    // OSM surface tag coverage note
+    // OSM surface tag coverage pill
     const knownPct = Math.round(active.knownSurfaceFraction * 100);
     if (knownPct < 75) {
       dom.coverageNote.hidden = false;
-      dom.coverageNote.textContent = `OSM surface tags cover ${knownPct}% of this route (untagged segments default to neutral).`;
+      dom.coverageNote.textContent = `OSM ${knownPct}% tagged`;
+      dom.coverageNote.title = `OpenStreetMap surface tags cover ${knownPct}% of this route; untagged segments default to neutral.`;
     } else {
       dom.coverageNote.hidden = true;
     }
 
-    // Favorite toggle button state
+    // 5. Favorite action tile (in-place update to preserve keyboard focus)
     dom.btnFavorite.setAttribute('aria-pressed', String(state.isFavorited));
-    dom.btnFavorite.textContent = state.isFavorited ? '★ Saved' : '☆ Save';
     dom.btnFavorite.title = state.isFavorited
       ? 'Remove route from saved favorites'
       : 'Save route to favorites';
+    if (this.lastFavoritedState !== state.isFavorited) {
+      this.lastFavoritedState = state.isFavorited;
+      dom.favIcon.innerHTML = iconSvg(
+        state.isFavorited ? 'star-filled' : 'star',
+        18,
+      );
+      dom.favLabel.textContent = state.isFavorited ? 'Saved' : 'Save';
+    }
 
-    // Only re-render ElevationChart & Turn Cues when the active route object actually changed
+    // 6. Only re-render ElevationChart & Turn Cues when the active route object actually changed
     if (this.lastRenderedRouteRef !== active) {
       this.lastRenderedRouteRef = active;
       this.lastFocusedSegment = null;
@@ -385,6 +460,7 @@ export class ResultsPanel {
     this.elevationChart = null;
     this.dom = null;
     this.lastRenderedRouteRef = null;
+    this.lastFavoritedState = null;
     this.container.innerHTML = '';
   }
 
@@ -395,7 +471,8 @@ export class ResultsPanel {
   }
 
   private clearHighlight(): void {
-    const hadHighlight = this.pinnedCategory !== null || this.hoveredCategory !== null;
+    const hadHighlight =
+      this.pinnedCategory !== null || this.hoveredCategory !== null;
     this.pinnedCategory = null;
     this.hoveredCategory = null;
     this.lastFocusedSegment = null;
@@ -416,14 +493,19 @@ export class ResultsPanel {
       return;
     }
 
-    const catMeta = SURFACE_CATEGORIES.find((c) => c.key === this.pinnedCategory);
+    const catMeta = SURFACE_CATEGORIES.find(
+      (c) => c.key === this.pinnedCategory,
+    );
     this.dom.highlightBar.hidden = false;
-    this.dom.highlightLabel.textContent = `Highlighting: ${catMeta?.shortLabel ?? this.pinnedCategory}`;
+    this.dom.highlightSwatch.style.background =
+      catMeta?.swatch ?? 'var(--brand)';
+    this.dom.highlightLabel.textContent =
+      catMeta?.shortLabel ?? this.pinnedCategory;
 
     if (this.lastFocusedSegment && this.lastFocusedSegment.total > 0) {
-      this.dom.highlightJumpBtn.textContent = `Next (${this.lastFocusedSegment.index + 1}/${this.lastFocusedSegment.total})`;
+      this.dom.highlightJumpText.textContent = `Next (${this.lastFocusedSegment.index + 1}/${this.lastFocusedSegment.total})`;
     } else {
-      this.dom.highlightJumpBtn.textContent = 'Jump to segment';
+      this.dom.highlightJumpText.textContent = 'Jump';
     }
   }
 
@@ -490,7 +572,9 @@ export class ResultsPanel {
     if (!this.elevationChart) {
       this.elevationChart = new ElevationChart(host, {
         onHover: (pt) => {
-          this.callbacks.onHoverPoint(pt ? { lng: pt.lng, lat: pt.lat } : null);
+          this.callbacks.onHoverPoint(
+            pt ? { lng: pt.lng, lat: pt.lat } : null,
+          );
         },
         onSelect: (pt) => {
           this.callbacks.onFlyTo({ lng: pt.lng, lat: pt.lat }, 16);
@@ -505,19 +589,29 @@ export class ResultsPanel {
     smooth: AnalyzedRoute,
     standard: AnalyzedRoute,
   ): void {
-    const pills: Array<{ text: string; tone: 'good' | 'warn' | 'bad' | 'neutral' }> = [];
+    const pills: Array<{
+      text: string;
+      tone: 'good' | 'warn' | 'bad' | 'neutral';
+    }> = [];
 
     const deltaCobble = Math.round(
       smooth.surfaceStats.cobblestone - standard.surfaceStats.cobblestone,
     );
     if (deltaCobble <= -10) {
-      pills.push({ text: `${formatDeltaDistance(deltaCobble)} cobble`, tone: 'good' });
+      pills.push({
+        text: `${formatDeltaDistance(deltaCobble)} cobble`,
+        tone: 'good',
+      });
     } else if (deltaCobble >= 10) {
-      pills.push({ text: `${formatDeltaDistance(deltaCobble)} cobble`, tone: 'bad' });
+      pills.push({
+        text: `${formatDeltaDistance(deltaCobble)} cobble`,
+        tone: 'bad',
+      });
     }
 
     const deltaLights =
-      smooth.trafficLightJunctions.length - standard.trafficLightJunctions.length;
+      smooth.trafficLightJunctions.length -
+      standard.trafficLightJunctions.length;
     if (deltaLights < 0) {
       pills.push({
         text: `−${Math.abs(deltaLights)} light${Math.abs(deltaLights) === 1 ? '' : 's'}`,
@@ -530,7 +624,9 @@ export class ResultsPanel {
       });
     }
 
-    const deltaDist = Math.round(smooth.distanceMeters - standard.distanceMeters);
+    const deltaDist = Math.round(
+      smooth.distanceMeters - standard.distanceMeters,
+    );
     if (Math.abs(deltaDist) >= 20) {
       pills.push({
         text: formatDeltaDistance(deltaDist),
@@ -568,7 +664,7 @@ export class ResultsPanel {
     }
 
     dom.cuesDetails.hidden = false;
-    dom.cuesSummary.textContent = `Turn-by-turn directions (${cues.length})`;
+    dom.cuesCount.textContent = String(cues.length);
     dom.cuesList.innerHTML = '';
 
     for (const cue of cues) {
@@ -580,14 +676,14 @@ export class ResultsPanel {
           ? `<span class="cue-leg">for ${escapeHtml(formatDistance(cue.segmentDistanceMeters))}</span>`
           : '';
       btn.innerHTML = `
-        <span class="cue-icon" aria-hidden="true">${maneuverIcon(cue.maneuver)}</span>
+        <span class="cue-icon" aria-hidden="true">${getManeuverSvg(cue.maneuver, cue.exitNumber)}</span>
         <span class="cue-main">
           <span class="cue-text">${escapeHtml(cue.text)}</span>
           ${legText}
         </span>
         <span class="cue-meta">
           <span class="cue-surface-dot surface-bar-seg--${cue.surfaceCategory}" aria-hidden="true"></span>
-          <span>${escapeHtml(formatDistance(cue.distanceFromStartMeters))}</span>
+          <span class="cue-dist">${escapeHtml(formatDistance(cue.distanceFromStartMeters))}</span>
         </span>
       `;
 
@@ -627,101 +723,173 @@ export class ResultsPanel {
     root.className = 'results-comparison';
 
     root.innerHTML = `
-      <div class="section-heading">
-        <h2 class="section-title">Route Comparison</h2>
-        <span class="control-value" data-ref="score-badge"></span>
-      </div>
+      <div class="results-hero-card">
+        <div class="score-gauge score-gauge--good" data-ref="gauge" role="img" aria-label="Smoothness score">
+          <svg class="score-gauge__svg" width="60" height="60" viewBox="0 0 60 60" aria-hidden="true" focusable="false">
+            <circle class="score-gauge__track" cx="30" cy="30" r="${GAUGE_RADIUS}" />
+            <circle
+              class="score-gauge__arc"
+              data-ref="gauge-arc"
+              cx="30"
+              cy="30"
+              r="${GAUGE_RADIUS}"
+              stroke-dasharray="${GAUGE_CIRCUMFERENCE.toFixed(2)}"
+              stroke-dashoffset="${GAUGE_CIRCUMFERENCE.toFixed(2)}"
+            />
+          </svg>
+          <span class="score-gauge__center" aria-hidden="true">
+            <span class="score-gauge__value" data-ref="gauge-value">0</span>
+            <span class="score-gauge__caption">/100</span>
+          </span>
+        </div>
 
-      <div class="savings-banner" data-ref="savings-banner"></div>
-      <div class="delta-pills" data-ref="delta-pills" aria-label="Smooth vs Standard deltas"></div>
+        <div class="results-hero-body">
+          <span class="results-hero-eyebrow" data-ref="hero-eyebrow">FahrrAdam Smooth</span>
+          <p class="savings-headline" data-ref="savings-headline"></p>
+          <p class="savings-note" data-ref="savings-note" hidden></p>
+          <div class="delta-pills" data-ref="delta-pills" aria-label="Smooth versus Standard deltas"></div>
+        </div>
+      </div>
 
       <div class="route-tabs" role="group" aria-label="Choose route to inspect">
         <button type="button" class="route-tab" id="tab-smooth" aria-pressed="true">
-          <span class="route-tab-name">FahrrAdam Smooth</span>
+          <span class="route-tab-top">
+            <span class="route-tab-name">FahrrAdam Smooth</span>
+            <span class="route-tab-check" aria-hidden="true">${iconSvg('check', 11)}</span>
+          </span>
           <span class="route-tab-metric" data-ref="smooth-metric"></span>
           <span class="route-tab-sub" data-ref="smooth-sub"></span>
         </button>
 
         <button type="button" class="route-tab" id="tab-standard" aria-pressed="false">
-          <span class="route-tab-name">Standard Bike</span>
+          <span class="route-tab-top">
+            <span class="route-tab-name">Standard Bike</span>
+            <span class="route-tab-check" aria-hidden="true">${iconSvg('check', 11)}</span>
+          </span>
           <span class="route-tab-metric" data-ref="standard-metric"></span>
           <span class="route-tab-sub" data-ref="standard-sub"></span>
         </button>
       </div>
 
-      <div class="stats-grid">
-        <button type="button" class="stat-box stat-box--action" data-ref="stat-cobble-btn">
-          <span class="stat-label">Cobblestone</span>
-          <span class="stat-value" data-ref="stat-cobble"></span>
-          <span class="stat-action-hint" data-ref="stat-cobble-hint" hidden>Inspect →</span>
+      <div class="nav-cta-row">
+        <button
+          type="button"
+          class="btn-start-nav"
+          id="btn-start-navigation"
+          title="Open live turn-by-turn navigation & ride preview (N)"
+        >
+          ${iconSvg('navigation', 17, 'btn-start-nav__icon')}
+          <span>Start Turn-by-Turn Navigation</span>
         </button>
-        <div class="stat-box">
-          <span class="stat-label">Traffic lights</span>
+      </div>
+
+      <div class="stats-grid" aria-label="Ride metrics">
+        <button type="button" class="stat-box stat-box--action" data-ref="stat-cobble-btn">
+          <span class="stat-head">
+            <span class="stat-label">Cobble</span>
+            <span class="stat-action-hint" data-ref="stat-cobble-hint" hidden aria-hidden="true">${iconSvg('arrow-up-right', 13)}</span>
+          </span>
+          <span class="stat-value" data-ref="stat-cobble"></span>
+        </button>
+
+        <div class="stat-box" title="Signalized intersections & traffic lights">
+          <span class="stat-head">
+            ${iconSvg('traffic-light', 13, 'stat-head-icon')}
+            <span class="stat-label">Lights</span>
+          </span>
           <span class="stat-value" data-ref="stat-lights"></span>
         </div>
-        <div class="stat-box">
-          <span class="stat-label">Smooth score</span>
-          <span class="stat-value" data-ref="stat-score"></span>
+
+        <div class="stat-box" title="Percentage of smooth asphalt & concrete surface">
+          <span class="stat-head">
+            ${iconSvg('gauge', 13, 'stat-head-icon')}
+            <span class="stat-label">Smooth</span>
+          </span>
+          <span class="stat-value" data-ref="stat-smooth-pct"></span>
         </div>
-        <div class="stat-box">
-          <span class="stat-label">Climb</span>
+
+        <div class="stat-box" title="Total elevation gain">
+          <span class="stat-head">
+            ${iconSvg('mountain', 13, 'stat-head-icon')}
+            <span class="stat-label">Climb</span>
+          </span>
           <span class="stat-value" data-ref="stat-climb"></span>
         </div>
       </div>
 
-      <div class="surface-breakdown">
+      <div class="surface-card">
+        <div class="surface-card__header">
+          <h3 class="surface-card__title">Surface Quality</h3>
+          <span class="coverage-pill" data-ref="coverage-note" hidden></span>
+        </div>
+
         <div class="surface-bar" data-ref="surface-bar" role="img" aria-label="Surface quality distribution"></div>
-        <div class="surface-legend" data-ref="surface-legend" role="group" aria-label="Highlight surface category on map"></div>
+
         <div class="highlight-bar" data-ref="highlight-bar" hidden>
-          <span class="highlight-bar__label" data-ref="highlight-label"></span>
+          <span class="highlight-bar__info">
+            <span class="highlight-bar__swatch" data-ref="highlight-swatch" aria-hidden="true"></span>
+            <span class="highlight-bar__label" data-ref="highlight-label"></span>
+          </span>
           <div class="highlight-bar__actions">
-            <button type="button" class="btn btn--sm" data-ref="highlight-jump">Jump to segment</button>
-            <button type="button" class="btn btn--sm" data-ref="highlight-clear">Clear</button>
+            <button type="button" class="highlight-pill-btn highlight-pill-btn--primary" data-ref="highlight-jump">
+              <span data-ref="highlight-jump-text">Jump</span>
+              ${iconSvg('arrow-up-right', 13)}
+            </button>
+            <button type="button" class="highlight-pill-btn" data-ref="highlight-clear" aria-label="Clear surface highlight">
+              <span>Clear</span>
+            </button>
           </div>
         </div>
-        <p class="control-hint" data-ref="coverage-note" hidden></p>
+
+        <div class="surface-legend" data-ref="surface-legend" role="group" aria-label="Highlight surface category on map"></div>
       </div>
 
       <div class="elevation-chart-host" data-ref="elevation-host"></div>
 
       <details class="cues-details" data-ref="cues-details" hidden>
-        <summary class="cues-summary" data-ref="cues-summary">Turn-by-turn directions</summary>
+        <summary class="cues-summary" data-ref="cues-summary">
+          <span class="cues-summary__left">
+            ${iconSvg('list', 16, 'cues-summary__icon')}
+            <span class="cues-summary__title">Turn-by-turn directions</span>
+          </span>
+          <span class="cues-summary__right">
+            <span class="cues-count-badge" data-ref="cues-count">0</span>
+            ${iconSvg('chevron-down', 16, 'cues-summary__chevron')}
+          </span>
+        </summary>
         <div class="cues-list" data-ref="cues-list"></div>
       </details>
 
-      <div class="nav-cta-row">
-        <button
-          type="button"
-          class="btn btn--nav"
-          id="btn-start-navigation"
-          title="Open live turn-by-turn navigation & ride preview (N)"
-        >
-          🧭 Start Turn-by-Turn Navigation
+      <div class="export-row" role="group" aria-label="Export and save route">
+        <button type="button" class="action-tile" id="btn-export-gpx" title="Download GPX with turn waypoints">
+          <span class="action-tile__icon" aria-hidden="true">${iconSvg('download', 18)}</span>
+          <span class="action-tile__label">GPX</span>
         </button>
-      </div>
-
-      <div class="export-row">
-        <button type="button" class="btn btn--primary" id="btn-export-gpx" title="Download GPX with turn waypoints">
-          ⬇ GPX
+        <button type="button" class="action-tile" id="btn-export-geojson" title="Download analyzed GeoJSON">
+          <span class="action-tile__icon" aria-hidden="true">${iconSvg('code', 18)}</span>
+          <span class="action-tile__label">GeoJSON</span>
         </button>
-        <button type="button" class="btn" id="btn-export-geojson" title="Download analyzed GeoJSON">
-          GeoJSON
+        <button type="button" class="action-tile" id="btn-share" title="Copy shareable route link">
+          <span class="action-tile__icon" aria-hidden="true">${iconSvg('share', 18)}</span>
+          <span class="action-tile__label">Share</span>
         </button>
-        <button type="button" class="btn" id="btn-share" title="Copy shareable route link">
-          🔗 Share
-        </button>
-        <button type="button" class="btn" id="btn-favorite" aria-pressed="false" title="Save route to favorites">
-          ☆ Save
+        <button type="button" class="action-tile action-tile--favorite" id="btn-favorite" aria-pressed="false" title="Save route to favorites">
+          <span class="action-tile__icon" data-ref="fav-icon" aria-hidden="true">${iconSvg('star', 18)}</span>
+          <span class="action-tile__label" data-ref="fav-label">Save</span>
         </button>
       </div>
     `;
 
-    const surfaceBar = root.querySelector<HTMLDivElement>('[data-ref="surface-bar"]')!;
-    const surfaceLegend = root.querySelector<HTMLDivElement>('[data-ref="surface-legend"]')!;
+    const surfaceBar = root.querySelector<HTMLDivElement>(
+      '[data-ref="surface-bar"]',
+    )!;
+    const surfaceLegend = root.querySelector<HTMLDivElement>(
+      '[data-ref="surface-legend"]',
+    )!;
     const barSegments = new Map<SurfaceCategory, HTMLSpanElement>();
     const legendButtons = new Map<
       SurfaceCategory,
-      { btn: HTMLButtonElement; val: HTMLSpanElement }
+      { btn: HTMLButtonElement; dist: HTMLSpanElement; pct: HTMLSpanElement }
     >();
 
     for (const c of SURFACE_CATEGORIES) {
@@ -739,29 +907,45 @@ export class ResultsPanel {
       legendBtn.innerHTML = `
         <span class="legend-left">
           <span class="legend-swatch" style="background:${c.swatch}" aria-hidden="true"></span>
-          <span>${escapeHtml(c.label)}</span>
+          <span class="legend-label">${escapeHtml(c.label)}</span>
         </span>
-        <span class="legend-val"></span>
+        <span class="legend-right">
+          <span class="legend-dist"></span>
+          <span class="legend-pct"></span>
+        </span>
       `;
-      const valEl = legendBtn.querySelector<HTMLSpanElement>('.legend-val')!;
+      const distEl = legendBtn.querySelector<HTMLSpanElement>('.legend-dist')!;
+      const pctEl = legendBtn.querySelector<HTMLSpanElement>('.legend-pct')!;
       legendBtn.addEventListener('click', () => this.togglePinCategory(c.key));
       legendBtn.addEventListener('mouseenter', () => {
         if (!legendBtn.disabled) this.previewHoverCategory(c.key);
       });
-      legendBtn.addEventListener('mouseleave', () => this.previewHoverCategory(null));
+      legendBtn.addEventListener('mouseleave', () =>
+        this.previewHoverCategory(null),
+      );
       surfaceLegend.append(legendBtn);
-      legendButtons.set(c.key, { btn: legendBtn, val: valEl });
+      legendButtons.set(c.key, { btn: legendBtn, dist: distEl, pct: pctEl });
     }
 
     const tabSmooth = root.querySelector<HTMLButtonElement>('#tab-smooth')!;
     const tabStandard = root.querySelector<HTMLButtonElement>('#tab-standard')!;
     const btnFavorite = root.querySelector<HTMLButtonElement>('#btn-favorite')!;
-    const statCobbleBtn = root.querySelector<HTMLButtonElement>('[data-ref="stat-cobble-btn"]')!;
-    const highlightJumpBtn = root.querySelector<HTMLButtonElement>('[data-ref="highlight-jump"]')!;
-    const highlightClearBtn = root.querySelector<HTMLButtonElement>('[data-ref="highlight-clear"]')!;
+    const statCobbleBtn = root.querySelector<HTMLButtonElement>(
+      '[data-ref="stat-cobble-btn"]',
+    )!;
+    const highlightJumpBtn = root.querySelector<HTMLButtonElement>(
+      '[data-ref="highlight-jump"]',
+    )!;
+    const highlightClearBtn = root.querySelector<HTMLButtonElement>(
+      '[data-ref="highlight-clear"]',
+    )!;
 
-    tabSmooth.addEventListener('click', () => this.callbacks.onSelectRoute('smooth'));
-    tabStandard.addEventListener('click', () => this.callbacks.onSelectRoute('standard'));
+    tabSmooth.addEventListener('click', () =>
+      this.callbacks.onSelectRoute('smooth'),
+    );
+    tabStandard.addEventListener('click', () =>
+      this.callbacks.onSelectRoute('standard'),
+    );
 
     statCobbleBtn.addEventListener('click', () => {
       this.jumpToPinnedOrCategory('cobblestone');
@@ -777,21 +961,29 @@ export class ResultsPanel {
       this.clearHighlight();
     });
 
-    root.querySelector<HTMLButtonElement>('#btn-start-navigation')?.addEventListener('click', () => {
-      const active = this.getActiveRoute();
-      if (active) this.callbacks.onStartNavigation?.(active);
-    });
-    root.querySelector<HTMLButtonElement>('#btn-export-gpx')?.addEventListener('click', () => {
-      const active = this.getActiveRoute();
-      if (active) this.callbacks.onExportGpx(active);
-    });
-    root.querySelector<HTMLButtonElement>('#btn-export-geojson')?.addEventListener('click', () => {
-      const active = this.getActiveRoute();
-      if (active) this.callbacks.onExportGeoJson(active);
-    });
-    root.querySelector<HTMLButtonElement>('#btn-share')?.addEventListener('click', () => {
-      this.callbacks.onShare();
-    });
+    root
+      .querySelector<HTMLButtonElement>('#btn-start-navigation')
+      ?.addEventListener('click', () => {
+        const active = this.getActiveRoute();
+        if (active) this.callbacks.onStartNavigation?.(active);
+      });
+    root
+      .querySelector<HTMLButtonElement>('#btn-export-gpx')
+      ?.addEventListener('click', () => {
+        const active = this.getActiveRoute();
+        if (active) this.callbacks.onExportGpx(active);
+      });
+    root
+      .querySelector<HTMLButtonElement>('#btn-export-geojson')
+      ?.addEventListener('click', () => {
+        const active = this.getActiveRoute();
+        if (active) this.callbacks.onExportGeoJson(active);
+      });
+    root
+      .querySelector<HTMLButtonElement>('#btn-share')
+      ?.addEventListener('click', () => {
+        this.callbacks.onShare();
+      });
     btnFavorite.addEventListener('click', () => {
       const active = this.getActiveRoute();
       if (active) this.callbacks.onToggleFavorite(active);
@@ -799,33 +991,83 @@ export class ResultsPanel {
 
     this.dom = {
       root,
-      scoreBadge: root.querySelector<HTMLSpanElement>('[data-ref="score-badge"]')!,
-      savingsBanner: root.querySelector<HTMLDivElement>('[data-ref="savings-banner"]')!,
-      deltaPills: root.querySelector<HTMLDivElement>('[data-ref="delta-pills"]')!,
+      gauge: root.querySelector<HTMLDivElement>('[data-ref="gauge"]')!,
+      gaugeArc: root.querySelector<SVGCircleElement>('[data-ref="gauge-arc"]')!,
+      gaugeValue: root.querySelector<HTMLSpanElement>(
+        '[data-ref="gauge-value"]',
+      )!,
+      heroEyebrow: root.querySelector<HTMLSpanElement>(
+        '[data-ref="hero-eyebrow"]',
+      )!,
+      savingsHeadline: root.querySelector<HTMLParagraphElement>(
+        '[data-ref="savings-headline"]',
+      )!,
+      savingsNote: root.querySelector<HTMLParagraphElement>(
+        '[data-ref="savings-note"]',
+      )!,
+      deltaPills: root.querySelector<HTMLDivElement>(
+        '[data-ref="delta-pills"]',
+      )!,
       tabSmooth,
-      tabSmoothMetric: root.querySelector<HTMLSpanElement>('[data-ref="smooth-metric"]')!,
-      tabSmoothSub: root.querySelector<HTMLSpanElement>('[data-ref="smooth-sub"]')!,
+      tabSmoothMetric: root.querySelector<HTMLSpanElement>(
+        '[data-ref="smooth-metric"]',
+      )!,
+      tabSmoothSub: root.querySelector<HTMLSpanElement>(
+        '[data-ref="smooth-sub"]',
+      )!,
       tabStandard,
-      tabStandardMetric: root.querySelector<HTMLSpanElement>('[data-ref="standard-metric"]')!,
-      tabStandardSub: root.querySelector<HTMLSpanElement>('[data-ref="standard-sub"]')!,
+      tabStandardMetric: root.querySelector<HTMLSpanElement>(
+        '[data-ref="standard-metric"]',
+      )!,
+      tabStandardSub: root.querySelector<HTMLSpanElement>(
+        '[data-ref="standard-sub"]',
+      )!,
       statCobbleBtn,
-      statCobble: root.querySelector<HTMLSpanElement>('[data-ref="stat-cobble"]')!,
-      statCobbleHint: root.querySelector<HTMLSpanElement>('[data-ref="stat-cobble-hint"]')!,
-      statLights: root.querySelector<HTMLSpanElement>('[data-ref="stat-lights"]')!,
-      statScore: root.querySelector<HTMLSpanElement>('[data-ref="stat-score"]')!,
-      statClimb: root.querySelector<HTMLSpanElement>('[data-ref="stat-climb"]')!,
+      statCobble: root.querySelector<HTMLSpanElement>(
+        '[data-ref="stat-cobble"]',
+      )!,
+      statCobbleHint: root.querySelector<HTMLSpanElement>(
+        '[data-ref="stat-cobble-hint"]',
+      )!,
+      statLights: root.querySelector<HTMLSpanElement>(
+        '[data-ref="stat-lights"]',
+      )!,
+      statSmoothPct: root.querySelector<HTMLSpanElement>(
+        '[data-ref="stat-smooth-pct"]',
+      )!,
+      statClimb: root.querySelector<HTMLSpanElement>(
+        '[data-ref="stat-climb"]',
+      )!,
       surfaceBar,
       barSegments,
       legendButtons,
-      highlightBar: root.querySelector<HTMLDivElement>('[data-ref="highlight-bar"]')!,
-      highlightLabel: root.querySelector<HTMLSpanElement>('[data-ref="highlight-label"]')!,
+      highlightBar: root.querySelector<HTMLDivElement>(
+        '[data-ref="highlight-bar"]',
+      )!,
+      highlightSwatch: root.querySelector<HTMLSpanElement>(
+        '[data-ref="highlight-swatch"]',
+      )!,
+      highlightLabel: root.querySelector<HTMLSpanElement>(
+        '[data-ref="highlight-label"]',
+      )!,
       highlightJumpBtn,
-      coverageNote: root.querySelector<HTMLParagraphElement>('[data-ref="coverage-note"]')!,
-      elevationHost: root.querySelector<HTMLDivElement>('[data-ref="elevation-host"]')!,
-      cuesDetails: root.querySelector<HTMLDetailsElement>('[data-ref="cues-details"]')!,
-      cuesSummary: root.querySelector<HTMLElement>('[data-ref="cues-summary"]')!,
+      highlightJumpText: root.querySelector<HTMLSpanElement>(
+        '[data-ref="highlight-jump-text"]',
+      )!,
+      coverageNote: root.querySelector<HTMLSpanElement>(
+        '[data-ref="coverage-note"]',
+      )!,
+      elevationHost: root.querySelector<HTMLDivElement>(
+        '[data-ref="elevation-host"]',
+      )!,
+      cuesDetails: root.querySelector<HTMLDetailsElement>(
+        '[data-ref="cues-details"]',
+      )!,
+      cuesCount: root.querySelector<HTMLSpanElement>('[data-ref="cues-count"]')!,
       cuesList: root.querySelector<HTMLDivElement>('[data-ref="cues-list"]')!,
       btnFavorite,
+      favIcon: root.querySelector<HTMLSpanElement>('[data-ref="fav-icon"]')!,
+      favLabel: root.querySelector<HTMLSpanElement>('[data-ref="fav-label"]')!,
     };
 
     this.container.append(root);

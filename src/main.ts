@@ -34,7 +34,9 @@ import type {
   SavedRoute,
   Waypoint,
 } from './types';
+import { BottomSheetController } from './ui/bottomSheet';
 import { HelpDialog } from './ui/helpDialog';
+import { iconSvg } from './ui/icons';
 import { NavigationHud } from './ui/navigationHud';
 import { ResultsPanel } from './ui/resultsPanel';
 import {
@@ -56,17 +58,19 @@ if (!('switch' in HTMLInputElement.prototype)) {
   void import('input-switch-polyfill');
 }
 
+type PlannerTab = 'overview' | 'route' | 'ride';
+
 interface AppState {
   waypoints: Waypoint[];
   prefs: RoutingPrefs;
   comparison: RouteComparison | null;
   activeRouteId: RouteId;
+  activeTab: PlannerTab;
   loading: boolean;
   error: string | null;
   basemap: BasemapMode;
   showSignals: boolean;
   gpsWatchId: number | null;
-  sheetCollapsed: boolean;
 }
 
 const state: AppState = {
@@ -77,15 +81,16 @@ const state: AppState = {
   prefs: { ...DEFAULT_PREFS },
   comparison: null,
   activeRouteId: 'smooth',
+  activeTab: 'overview',
   loading: false,
   error: null,
   basemap: 'clean',
   showSignals: true,
   gpsWatchId: null,
-  sheetCollapsed: false,
 };
 
 let mapController: MapController;
+let bottomSheet: BottomSheetController;
 let waypointsPanel: WaypointsPanel;
 let resultsPanel: ResultsPanel;
 let helpDialog: HelpDialog;
@@ -129,6 +134,8 @@ const navState: NavRuntimeState = {
 
 let routeAbortController: AbortController | null = null;
 let routeDebounceTimer: number | null = null;
+let toastDismissTimer: number | null = null;
+let autoFocusOverviewOnRoute = false;
 const reverseGeocodeControllers = new Map<string, AbortController>();
 let gpsStartToken = 0;
 
@@ -148,6 +155,13 @@ function prefsEqual(a: RoutingPrefs, b: RoutingPrefs): boolean {
   );
 }
 
+function shortPlaceName(label: string, fallback: string): string {
+  const trimmed = label.trim();
+  if (!trimmed) return fallback;
+  const primary = trimmed.split(',')[0]?.trim();
+  return primary || trimmed;
+}
+
 function syncSliderVars(slider: HTMLInputElement): void {
   slider.style.setProperty('--attr-min', slider.min || '0');
   slider.style.setProperty('--attr-max', slider.max || '100');
@@ -165,7 +179,17 @@ function announce(message: string): void {
 
 function showToast(message: string): void {
   const toast = document.getElementById('map-toast');
-  if (toast) toast.textContent = message;
+  if (!toast) return;
+  if (toastDismissTimer !== null) {
+    window.clearTimeout(toastDismissTimer);
+    toastDismissTimer = null;
+  }
+  toast.textContent = message;
+  toast.classList.add('is-visible');
+  toastDismissTimer = window.setTimeout(() => {
+    toast.classList.remove('is-visible');
+    toastDismissTimer = null;
+  }, 3200);
 }
 
 function cancelPendingRouteCalculation(): void {
@@ -205,6 +229,7 @@ async function resolveWaypointLabel(
     target.label = resolved;
     waypointsPanel.render(state.waypoints);
     mapController.setWaypoints(state.waypoints);
+    syncPeekSummary();
   } catch {
     // Ignore aborted requests
   } finally {
@@ -222,258 +247,422 @@ function renderShell(): void {
     <div id="sr-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
     <div class="app-shell">
       <aside class="sidebar" id="sidebar" aria-label="Route planning panel">
-        <button
-          type="button"
-          class="sheet-handle-btn"
-          id="sheet-toggle"
-          aria-expanded="true"
-          aria-label="Toggle route planner drawer"
-        >
-          <span class="sheet-handle-pill"></span>
-        </button>
+        <div class="sheet-chrome" id="sheet-chrome">
+          <button
+            type="button"
+            class="sheet-handle-btn"
+            id="sheet-toggle"
+            aria-expanded="true"
+            aria-label="Expand route drawer"
+          >
+            <span class="sheet-handle-pill" aria-hidden="true"></span>
+          </button>
 
-        <header class="sidebar-header" id="sidebar-header">
-          <div class="brand-group">
-            <img class="brand-logo" src="./icon.svg" alt="" width="34" height="34" />
-            <div>
-              <h1 class="brand-title">FahrrAdam</h1>
-              <p class="brand-subtitle">Smooth bike routing · Hamburg &amp; beyond</p>
+          <header class="sidebar-header" id="sidebar-header">
+            <div class="brand-group">
+              <img class="brand-logo" src="./icon.svg" alt="" width="32" height="32" />
+              <div class="brand-copy">
+                <h1 class="brand-title">FahrrAdam</h1>
+                <p class="brand-subtitle">Smooth cycling · Hamburg</p>
+              </div>
             </div>
-          </div>
-          <div class="header-actions">
+            <div class="header-actions">
+              <button
+                type="button"
+                class="btn btn--icon btn--sm header-icon-btn"
+                id="btn-help"
+                aria-label="About FahrrAdam and keyboard shortcuts"
+                title="Help & shortcuts (?)"
+              >
+                ${iconSvg('help', 17)}
+              </button>
+              <button
+                type="button"
+                class="btn btn--sm header-icon-btn"
+                id="btn-clear"
+                title="Clear current route"
+              >
+                Clear
+              </button>
+            </div>
+          </header>
+
+          <div class="sheet-peek-bar" id="sheet-summary-strip">
             <button
               type="button"
-              class="btn btn--icon btn--sm"
-              id="btn-help"
-              aria-label="About FahrrAdam and keyboard shortcuts"
-              title="Help & keyboard shortcuts (?)"
+              class="sheet-peek-main"
+              id="sheet-peek-trigger"
+              aria-label="Route summary and destination"
+            ></button>
+            <button
+              type="button"
+              class="sheet-go-btn"
+              id="btn-navigate"
+              disabled
+              title="Start live turn-by-turn navigation or ride preview (N)"
             >
-              ?
+              ${iconSvg('navigation', 15)}
+              <span>Go</span>
+            </button>
+          </div>
+
+          <div class="ios-segmented" role="tablist" aria-label="Planner sections">
+            <button
+              type="button"
+              class="ios-seg-btn"
+              id="tab-overview"
+              role="tab"
+              data-tab="overview"
+              aria-selected="true"
+              aria-controls="panel-overview"
+              tabindex="0"
+            >
+              Overview
             </button>
             <button
               type="button"
-              class="btn btn--sm"
-              id="btn-clear"
-              title="Clear current route"
+              class="ios-seg-btn"
+              id="tab-route"
+              role="tab"
+              data-tab="route"
+              aria-selected="false"
+              aria-controls="panel-route"
+              tabindex="-1"
             >
-              Clear
+              Route
+            </button>
+            <button
+              type="button"
+              class="ios-seg-btn"
+              id="tab-ride"
+              role="tab"
+              data-tab="ride"
+              aria-selected="false"
+              aria-controls="panel-ride"
+              tabindex="-1"
+            >
+              Ride Feel
             </button>
           </div>
-        </header>
+        </div>
 
-        <button
-          type="button"
-          class="sheet-summary-strip"
-          id="sheet-summary-strip"
-          aria-label="Expand route details"
-          hidden
-        ></button>
+        <div class="sidebar-scroll" id="sidebar-scroll">
+          <!-- Tab 1: Overview (Route Analysis, Elevation, Turn Cues) -->
+          <div
+            class="tab-panel"
+            id="panel-overview"
+            role="tabpanel"
+            aria-labelledby="tab-overview"
+          >
+            <section
+              class="results-host"
+              id="results-panel"
+              aria-label="Route analysis and comparison"
+            ></section>
 
-        <div class="sidebar-scroll">
-          <!-- Waypoints & Demos -->
-          <section class="panel-card" aria-label="Route waypoints">
-            <div class="section-heading">
-              <h2 class="section-title">Route</h2>
-              <div class="waypoint-actions">
-                <button type="button" class="btn btn--sm" id="btn-gps-start" title="Use my current GPS location as start">
-                  My GPS
-                </button>
-                <button type="button" class="btn btn--sm" id="btn-swap" title="Swap start and destination (S)">
-                  ⇅ Swap
-                </button>
-              </div>
-            </div>
+            <p class="attribution-note">
+              Data by <a href="https://www.openstreetmap.org/" target="_blank" rel="noreferrer">OpenStreetMap</a>,
+              <a href="https://brouter.de/" target="_blank" rel="noreferrer">BRouter</a> &amp;
+              <a href="https://photon.komoot.io/" target="_blank" rel="noreferrer">Photon</a>.
+            </p>
+          </div>
 
-            <div class="waypoint-list" id="waypoint-list"></div>
-
-            <div class="demo-chips" aria-label="Quick Hamburg demo routes">
-              ${HAMBURG_DEMO_ROUTES.map(
-                (demo) => `
+          <!-- Tab 2: Route (Waypoints, Hamburg Quick Rides, Saved & Recent) -->
+          <div
+            class="tab-panel"
+            id="panel-route"
+            role="tabpanel"
+            aria-labelledby="tab-route"
+            hidden
+          >
+            <section class="sheet-section" aria-label="Route waypoints">
+              <div class="section-heading">
+                <h2 class="section-title">Waypoints</h2>
+                <div class="waypoint-actions">
                   <button
                     type="button"
-                    class="demo-chip"
-                    data-demo-id="${escapeHtml(demo.id)}"
-                    title="${escapeHtml(demo.subtitle)}"
+                    class="btn btn--sm btn--pill"
+                    id="btn-gps-start"
+                    title="Use my current GPS location as start"
                   >
-                    ${escapeHtml(demo.name)}
+                    ${iconSvg('locate', 14)}
+                    <span>My GPS</span>
                   </button>
-                `,
-              ).join('')}
-            </div>
-
-            <details class="saved-details" id="saved-routes-details">
-              <summary class="saved-summary" id="saved-routes-summary">Saved &amp; Recent Routes</summary>
-              <div class="saved-routes-body" id="saved-routes-body"></div>
-            </details>
-          </section>
-
-          <!-- Smoothness & Flow Controls -->
-          <section class="panel-card" aria-label="Smooth ride preferences">
-            <div class="section-heading">
-              <h2 class="section-title">Ride Preferences</h2>
-              <button type="button" class="btn btn--sm" id="btn-reset-prefs">Reset</button>
-            </div>
-
-            <div class="preset-chips" role="group" aria-label="Rider profile quick presets">
-              ${RIDER_PRESETS.map(
-                (preset) => `
                   <button
                     type="button"
-                    class="preset-chip"
-                    data-preset-id="${escapeHtml(preset.id)}"
-                    aria-pressed="false"
-                    title="${escapeHtml(preset.description)}"
+                    class="btn btn--sm btn--pill"
+                    id="btn-swap"
+                    title="Swap start and destination (S)"
                   >
-                    ${escapeHtml(preset.name)}
+                    ${iconSvg('swap', 14)}
+                    <span>Swap</span>
                   </button>
-                `,
-              ).join('')}
-            </div>
-
-            <div class="control-field">
-              <div class="control-header">
-                <label class="control-label" for="slider-cobble">Avoid cobblestones &amp; rough roads</label>
-                <span class="control-value" id="val-cobble">85%</span>
+                  <button
+                    type="button"
+                    class="btn btn--sm btn--icon btn--pill btn--mobile-clear"
+                    id="btn-clear-route"
+                    aria-label="Clear route"
+                    title="Clear current route"
+                  >
+                    ${iconSvg('trash', 14)}
+                  </button>
+                </div>
               </div>
-              <input
-                type="range"
-                id="slider-cobble"
-                class="smooth-slider"
-                min="0"
-                max="100"
-                step="5"
-                value="${state.prefs.cobblestoneAversion}"
-                aria-valuetext="85 percent cobblestone avoidance"
-              />
-              <p class="control-hint">Penalizes Kopfsteinpflaster (sett), cobblestones, bad smoothness &amp; unpaved tracks while keeping smooth bike lanes.</p>
-            </div>
 
-            <div class="control-field">
-              <div class="control-header">
-                <label class="control-label" for="slider-lights">Avoid traffic lights</label>
-                <span class="control-value" id="val-lights">70% (~330 m/light)</span>
+              <div class="waypoint-list" id="waypoint-list"></div>
+            </section>
+
+            <section class="sheet-section" aria-label="Hamburg Quick Rides">
+              <div class="section-heading">
+                <h2 class="section-title">Hamburg Quick Rides</h2>
               </div>
-              <input
-                type="range"
-                id="slider-lights"
-                class="smooth-slider"
-                min="0"
-                max="100"
-                step="5"
-                value="${state.prefs.trafficLightAversion}"
-                aria-valuetext="70 percent traffic light avoidance"
-              />
-              <p class="control-hint">Willingness to detour around signalized crossings for a flowing ride.</p>
-            </div>
+              <div class="demo-chips" role="list">
+                ${HAMBURG_DEMO_ROUTES.map(
+                  (demo) => `
+                    <button
+                      type="button"
+                      class="demo-chip"
+                      role="listitem"
+                      data-demo-id="${escapeHtml(demo.id)}"
+                      title="${escapeHtml(demo.subtitle)}"
+                    >
+                      <span class="demo-chip-head">
+                        ${iconSvg('route', 14, 'demo-chip-icon')}
+                        <span class="demo-chip-title">${escapeHtml(demo.name)}</span>
+                      </span>
+                      <span class="demo-chip-sub">${escapeHtml(demo.subtitle)}</span>
+                    </button>
+                  `,
+                ).join('')}
+              </div>
+            </section>
 
-            <label class="switch-row" for="toggle-pavers">
-              <span class="switch-text">
-                <span class="control-label">Also avoid concrete pavers</span>
-                <span class="control-hint">Penalizes paving_stones / Gehwegplatten bike paths</span>
-              </span>
-              <input
-                type="checkbox"
-                id="toggle-pavers"
-                switch
-                ${state.prefs.avoidPavingStones ? 'checked' : ''}
-              />
-            </label>
+            <section class="sheet-section" aria-label="Saved and recent routes">
+              <details class="saved-details" id="saved-routes-details">
+                <summary class="saved-summary" id="saved-routes-summary">
+                  <span class="saved-summary-label" id="saved-routes-summary-text">Saved &amp; Recent Routes</span>
+                  ${iconSvg('chevron-down', 16, 'saved-summary-chevron')}
+                </summary>
+                <div class="saved-routes-body" id="saved-routes-body"></div>
+              </details>
+            </section>
+          </div>
 
-            <label class="switch-row" for="toggle-quiet">
-              <span class="switch-text">
-                <span class="control-label">Prefer quieter streets</span>
-                <span class="control-hint">Steers away from high-traffic arterials</span>
-              </span>
-              <input
-                type="checkbox"
-                id="toggle-quiet"
-                switch
-                ${state.prefs.preferQuietStreets ? 'checked' : ''}
-              />
-            </label>
+          <!-- Tab 3: Ride Feel (Presets, Grouped Sliders, Grouped Switches) -->
+          <div
+            class="tab-panel"
+            id="panel-ride"
+            role="tabpanel"
+            aria-labelledby="tab-ride"
+            hidden
+          >
+            <section class="sheet-section" aria-label="Rider profile presets">
+              <div class="section-heading">
+                <h2 class="section-title">Rider Profile</h2>
+                <button type="button" class="btn btn--sm btn--pill" id="btn-reset-prefs">Reset</button>
+              </div>
 
-            <label class="switch-row" for="toggle-steps">
-              <span class="switch-text">
-                <span class="control-label">Allow stairs &amp; steps</span>
-                <span class="control-hint">Permit carry-up pedestrian stairs &amp; bridges</span>
-              </span>
-              <input
-                type="checkbox"
-                id="toggle-steps"
-                switch
-                ${state.prefs.allowSteps ? 'checked' : ''}
-              />
-            </label>
-          </section>
+              <div class="preset-chips" role="group" aria-label="Rider profile quick presets">
+                ${RIDER_PRESETS.map(
+                  (preset) => `
+                    <button
+                      type="button"
+                      class="preset-chip"
+                      data-preset-id="${escapeHtml(preset.id)}"
+                      aria-pressed="false"
+                      title="${escapeHtml(preset.description)}"
+                    >
+                      <span class="preset-chip-head">
+                        ${iconSvg('bike', 15, 'preset-chip-icon')}
+                        <span class="preset-chip-name">${escapeHtml(preset.name)}</span>
+                      </span>
+                      <span class="preset-chip-desc">${escapeHtml(preset.description)}</span>
+                    </button>
+                  `,
+                ).join('')}
+              </div>
+            </section>
 
-          <!-- Results & Comparison (live announcements handled exclusively via #sr-announcer) -->
-          <section class="panel-card" id="results-panel" aria-label="Route analysis and comparison"></section>
+            <section class="sheet-section" aria-label="Surface and flow sliders">
+              <div class="ios-group">
+                <div class="ios-group-item control-field">
+                  <div class="control-header">
+                    <label class="control-label" for="slider-cobble">Cobblestones &amp; rough roads</label>
+                    <span class="control-value" id="val-cobble">85%</span>
+                  </div>
+                  <input
+                    type="range"
+                    id="slider-cobble"
+                    class="smooth-slider"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value="${state.prefs.cobblestoneAversion}"
+                    aria-valuetext="85 percent cobblestone avoidance"
+                  />
+                  <p class="control-hint">Penalizes Kopfsteinpflaster, rough surfaces &amp; unpaved tracks.</p>
+                </div>
 
-          <p class="attribution-note">
-            Powered by <a href="https://www.openstreetmap.org/" target="_blank" rel="noreferrer">OpenStreetMap</a>,
-            <a href="https://brouter.de/" target="_blank" rel="noreferrer">BRouter</a> &amp;
-            <a href="https://photon.komoot.io/" target="_blank" rel="noreferrer">Photon</a>.
-          </p>
+                <div class="ios-group-item control-field">
+                  <div class="control-header">
+                    <label class="control-label" for="slider-lights">Traffic lights</label>
+                    <span class="control-value" id="val-lights">70% · ~330 m</span>
+                  </div>
+                  <input
+                    type="range"
+                    id="slider-lights"
+                    class="smooth-slider"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value="${state.prefs.trafficLightAversion}"
+                    aria-valuetext="70 percent traffic light avoidance"
+                  />
+                  <p class="control-hint">Detour willingness per signalized intersection for smoother flow.</p>
+                </div>
+              </div>
+            </section>
+
+            <section class="sheet-section" aria-label="Street preferences">
+              <div class="ios-group">
+                <label class="ios-group-item switch-row" for="toggle-pavers">
+                  <span class="switch-text">
+                    <span class="control-label">Also avoid concrete pavers</span>
+                    <span class="control-hint">Penalizes paving_stones / Gehwegplatten bike paths</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    id="toggle-pavers"
+                    switch
+                    ${state.prefs.avoidPavingStones ? 'checked' : ''}
+                  />
+                </label>
+
+                <label class="ios-group-item switch-row" for="toggle-quiet">
+                  <span class="switch-text">
+                    <span class="control-label">Prefer quieter streets</span>
+                    <span class="control-hint">Steers away from busy multi-lane arterials</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    id="toggle-quiet"
+                    switch
+                    ${state.prefs.preferQuietStreets ? 'checked' : ''}
+                  />
+                </label>
+
+                <label class="ios-group-item switch-row" for="toggle-steps">
+                  <span class="switch-text">
+                    <span class="control-label">Allow stairs &amp; steps</span>
+                    <span class="control-hint">Permit carry-up pedestrian stairs &amp; footbridges</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    id="toggle-steps"
+                    switch
+                    ${state.prefs.allowSteps ? 'checked' : ''}
+                  />
+                </label>
+              </div>
+            </section>
+          </div>
         </div>
       </aside>
 
       <main class="map-stage" aria-label="Interactive bicycle map">
         <div id="map"></div>
 
-        <div class="map-floating-top" id="map-floating-top">
+        <div class="map-brand-pill" id="map-brand-pill">
+          <img class="map-brand-logo" src="./icon.svg" alt="" width="22" height="22" />
+          <span class="map-brand-name">FahrrAdam</span>
           <button
             type="button"
-            class="map-pill"
-            id="btn-basemap"
-            aria-pressed="false"
-            title="Switch between clean map and CyclOSM bike map (B)"
+            class="map-brand-help"
+            id="btn-help-mobile"
+            aria-label="About FahrrAdam and keyboard shortcuts"
+            title="Help & shortcuts (?)"
           >
-            🗺️ CyclOSM Bike Layer
-          </button>
-          <button
-            type="button"
-            class="map-pill"
-            id="btn-signals"
-            aria-pressed="true"
-            title="Toggle traffic light markers along route"
-          >
-            🚦 Traffic Lights
-          </button>
-          <button
-            type="button"
-            class="map-pill"
-            id="btn-fit-route"
-            disabled
-            title="Fit route to map view (F)"
-          >
-            ⤢ Fit Route
-          </button>
-          <button
-            type="button"
-            class="map-pill btn--nav"
-            id="btn-navigate"
-            disabled
-            title="Start live turn-by-turn navigation or ride preview (N)"
-          >
-            🧭 Navigate
-          </button>
-          <button
-            type="button"
-            class="map-pill"
-            id="btn-follow-gps"
-            aria-pressed="false"
-            title="Track live GPS location on the map"
-          >
-            📍 Live GPS
+            ${iconSvg('help', 16)}
           </button>
         </div>
 
-        <div class="map-hint-toast" id="map-toast">
-          Tap or right-click map to set Start &amp; Destination · Tap any route segment to inspect OSM tags
+        <div class="map-floating-top" id="map-floating-top" role="toolbar" aria-label="Map tools">
+          <button
+            type="button"
+            class="map-ctrl-btn"
+            id="btn-basemap"
+            aria-pressed="false"
+            aria-label="Toggle CyclOSM bicycle layer"
+            title="Switch between clean map and CyclOSM bike map (B)"
+          >
+            ${iconSvg('layers', 18)}
+            <span class="map-ctrl-label">CyclOSM</span>
+          </button>
+          <button
+            type="button"
+            class="map-ctrl-btn"
+            id="btn-signals"
+            aria-pressed="true"
+            aria-label="Toggle traffic light markers"
+            title="Toggle traffic light markers along route"
+          >
+            ${iconSvg('traffic-light', 18)}
+            <span class="map-ctrl-label">Signals</span>
+          </button>
+          <button
+            type="button"
+            class="map-ctrl-btn"
+            id="btn-fit-route"
+            disabled
+            aria-label="Fit route to map"
+            title="Fit route to map view (F)"
+          >
+            ${iconSvg('fit-bounds', 18)}
+            <span class="map-ctrl-label">Fit</span>
+          </button>
+          <button
+            type="button"
+            class="map-ctrl-btn"
+            id="btn-follow-gps"
+            aria-pressed="false"
+            aria-label="Track live GPS location"
+            title="Track live GPS location on the map"
+          >
+            ${iconSvg('locate', 18)}
+            <span class="map-ctrl-label">GPS</span>
+          </button>
         </div>
+
+        <div class="map-hint-toast" id="map-toast" aria-hidden="true"></div>
       </main>
     </div>
   `;
+}
+
+function setActiveTab(tab: PlannerTab, focusTab = false): void {
+  state.activeTab = tab;
+  const tabs: PlannerTab[] = ['overview', 'route', 'ride'];
+
+  for (const id of tabs) {
+    const btn = document.getElementById(`tab-${id}`);
+    const panel = document.getElementById(`panel-${id}`);
+    const selected = id === tab;
+    if (btn) {
+      btn.setAttribute('aria-selected', String(selected));
+      btn.tabIndex = selected ? 0 : -1;
+      if (selected && focusTab) {
+        btn.focus();
+      }
+    }
+    if (panel) {
+      panel.hidden = !selected;
+    }
+  }
+
+  const scrollEl = document.getElementById('sidebar-scroll');
+  if (scrollEl) {
+    scrollEl.scrollTop = 0;
+  }
 }
 
 function updatePreferenceControls(): void {
@@ -504,7 +693,7 @@ function updatePreferenceControls(): void {
     cobbleVal.textContent = `${state.prefs.cobblestoneAversion}%`;
   }
   if (lightsVal) {
-    lightsVal.textContent = `${state.prefs.trafficLightAversion}% (~${weights.trafficSignalCost} m/light)`;
+    lightsVal.textContent = `${state.prefs.trafficLightAversion}% · ~${weights.trafficSignalCost} m`;
   }
 
   const paversToggle = document.getElementById('toggle-pavers') as HTMLInputElement | null;
@@ -523,14 +712,14 @@ function updatePreferenceControls(): void {
 
 function renderSavedRoutesList(): void {
   const body = document.getElementById('saved-routes-body');
-  const summary = document.getElementById('saved-routes-summary');
-  if (!body || !summary) return;
+  const summaryText = document.getElementById('saved-routes-summary-text');
+  if (!body || !summaryText) return;
 
   const favorites = loadFavoriteRoutes();
   const recent = loadRecentRoutes();
   const totalCount = favorites.length + recent.length;
 
-  summary.textContent =
+  summaryText.textContent =
     totalCount > 0
       ? `Saved (${favorites.length}) & Recent (${recent.length})`
       : 'Saved & Recent Routes';
@@ -541,13 +730,14 @@ function renderSavedRoutesList(): void {
     const empty = document.createElement('p');
     empty.className = 'saved-empty';
     empty.textContent =
-      'Calculated routes appear here automatically. Click Save on any route to star it.';
+      'Calculated routes appear here automatically. Tap Save on any route to star it.';
     body.append(empty);
     return;
   }
 
   const renderGroup = (
     title: string,
+    iconName: 'star-filled' | 'clock',
     items: SavedRoute[],
     removable: boolean,
   ): void => {
@@ -555,7 +745,7 @@ function renderSavedRoutesList(): void {
 
     const heading = document.createElement('div');
     heading.className = 'saved-group-label';
-    heading.textContent = title;
+    heading.innerHTML = `${iconSvg(iconName, 13)}<span>${escapeHtml(title)}</span>`;
     body.append(heading);
 
     const list = document.createElement('div');
@@ -586,7 +776,7 @@ function renderSavedRoutesList(): void {
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'saved-route-del';
-        delBtn.textContent = '✕';
+        delBtn.innerHTML = iconSvg('close', 14);
         delBtn.title = 'Delete saved route';
         delBtn.setAttribute('aria-label', `Delete saved route ${item.name}`);
         delBtn.addEventListener('click', () => {
@@ -603,43 +793,68 @@ function renderSavedRoutesList(): void {
     body.append(list);
   };
 
-  renderGroup('★ Favorites', favorites, true);
-  renderGroup('Recent', recent, false);
+  renderGroup('Favorites', 'star-filled', favorites, true);
+  renderGroup('Recent', 'clock', recent, false);
 }
 
-function syncCollapsedSheetSummary(): void {
-  const sidebar = document.getElementById('sidebar');
-  const strip = document.getElementById('sheet-summary-strip');
-  if (!strip) return;
+function syncPeekSummary(): void {
+  const trigger = document.getElementById('sheet-peek-trigger');
+  const bar = document.getElementById('sheet-summary-strip');
+  if (!trigger || !bar) return;
 
-  if (!state.comparison) {
-    strip.hidden = true;
-    strip.innerHTML = '';
-    sidebar?.classList.remove('has-summary');
+  if (state.comparison) {
+    const active =
+      state.activeRouteId === 'smooth'
+        ? state.comparison.smooth
+        : state.comparison.standard;
+    const valid = getValidWaypoints();
+    const startLabel = shortPlaceName(valid[0]?.label ?? '', 'Start');
+    const endLabel = shortPlaceName(
+      valid[valid.length - 1]?.label ?? '',
+      'Destination',
+    );
+    const titleText = `${startLabel} → ${endLabel}`;
+    const scoreClass =
+      active.smoothnessScore >= 75
+        ? 'sheet-score-pill--good'
+        : active.smoothnessScore >= 55
+          ? 'sheet-score-pill--warn'
+          : 'sheet-score-pill--bad';
+    const modePrefix = state.activeRouteId === 'standard' ? 'Standard · ' : '';
+
+    bar.classList.remove('is-empty');
+    trigger.innerHTML = `
+      <span class="sheet-peek-title">${escapeHtml(titleText)}</span>
+      <span class="sheet-peek-meta">
+        <span>${escapeHtml(modePrefix + formatDistance(active.distanceMeters))} · ${escapeHtml(formatDuration(active.durationSeconds))}</span>
+        <span class="sheet-score-pill ${scoreClass}">${active.smoothnessScore}/100</span>
+      </span>
+    `;
+    trigger.setAttribute(
+      'aria-label',
+      `${titleText}, ${formatDistance(active.distanceMeters)}, ${formatDuration(active.durationSeconds)}, smoothness score ${active.smoothnessScore} out of 100`,
+    );
     return;
   }
 
-  const active =
-    state.activeRouteId === 'smooth' ? state.comparison.smooth : state.comparison.standard;
-  const routeLabel = state.activeRouteId === 'smooth' ? 'Smooth' : 'Standard';
-  const cobbleMeters = Math.round(active.surfaceStats.cobblestone);
-  const scoreClass =
-    active.smoothnessScore >= 75
-      ? 'stat-value--good'
-      : active.smoothnessScore >= 55
-        ? 'stat-value--warn'
-        : 'stat-value--bad';
+  if (state.loading) {
+    bar.classList.remove('is-empty');
+    trigger.innerHTML = `
+      <span class="sheet-peek-title">Calculating smooth route…</span>
+      <span class="sheet-peek-meta">Checking OSM surfaces &amp; traffic lights</span>
+    `;
+    trigger.setAttribute('aria-label', 'Calculating smooth route');
+    return;
+  }
 
-  strip.hidden = false;
-  sidebar?.classList.add('has-summary');
-  strip.innerHTML = `
-    <span class="sheet-summary-main">
-      <strong>${escapeHtml(routeLabel)}</strong> · ${escapeHtml(formatDistance(active.distanceMeters))} · ${escapeHtml(formatDuration(active.durationSeconds))}
-    </span>
-    <span class="sheet-summary-sub">
-      ${cobbleMeters} m cobble · <strong class="${scoreClass}">${active.smoothnessScore}/100</strong>
+  bar.classList.add('is-empty');
+  trigger.innerHTML = `
+    <span class="sheet-peek-search">
+      ${iconSvg('search', 16, 'sheet-peek-search-icon')}
+      <span class="sheet-peek-placeholder">Where to ride?</span>
     </span>
   `;
+  trigger.setAttribute('aria-label', 'Where to ride? Open route search');
 }
 
 function syncResultsPanel(): void {
@@ -661,7 +876,7 @@ function syncResultsPanel(): void {
     isFavorited: isRouteFavorited(state.waypoints),
   });
 
-  syncCollapsedSheetSummary();
+  syncPeekSummary();
   syncMapInsets();
 }
 
@@ -679,39 +894,42 @@ function setActiveRoute(routeId: RouteId): void {
   );
 }
 
-function setSheetCollapsed(collapsed: boolean): void {
-  const sidebar = document.getElementById('sidebar');
-  const sheetToggle = document.getElementById('sheet-toggle');
-  if (state.sheetCollapsed === collapsed) return;
-  state.sheetCollapsed = collapsed;
-  sidebar?.classList.toggle('is-collapsed', collapsed);
-  sheetToggle?.setAttribute('aria-expanded', String(!collapsed));
-  syncMapInsets();
-}
-
 function syncMapInsets(): void {
-  const floatingTop = document.getElementById('map-floating-top');
+  if (!mapController) return;
+
   const mapStage = document.querySelector<HTMLElement>('.map-stage');
-  if (floatingTop && mapStage) {
+  const brandPill = document.getElementById('map-brand-pill');
+  const floatingTop = document.getElementById('map-floating-top');
+
+  if (mapStage) {
     const stageRect = mapStage.getBoundingClientRect();
-    const topRect = floatingTop.getBoundingClientRect();
-    const topInset = Math.max(56, Math.round(topRect.bottom - stageRect.top + 14));
+    let topInset = 64;
+    if (window.innerWidth < 860 && brandPill) {
+      const brandRect = brandPill.getBoundingClientRect();
+      topInset = Math.max(58, Math.round(brandRect.bottom - stageRect.top + 14));
+    } else if (floatingTop) {
+      const topRect = floatingTop.getBoundingClientRect();
+      topInset = Math.max(58, Math.round(topRect.bottom - stageRect.top + 14));
+    }
     mapController.setTopInset(topInset);
   }
 
-  const sidebar = document.getElementById('sidebar');
-  if (!sidebar) return;
   if (window.innerWidth >= 860) {
+    const sidebarEl = document.getElementById('sidebar');
+    const sidebarRight = sidebarEl ? Math.round(sidebarEl.getBoundingClientRect().right) : 408;
+    mapController.setLeftInset(sidebarRight + 28);
     mapController.setBottomInset(0);
     return;
   }
 
-  const sidebarRect = sidebar.getBoundingClientRect();
-  const visibleHeight = Math.max(0, Math.round(window.innerHeight - sidebarRect.top));
-  const inset = state.sheetCollapsed
-    ? Math.max(88, visibleHeight + 16)
-    : Math.min(Math.round(window.innerHeight * 0.55), Math.round(sidebarRect.height * 0.52));
-  mapController.setBottomInset(inset);
+  mapController.setLeftInset(0);
+  const visibleHeight = bottomSheet ? bottomSheet.getVisibleHeightPx() : 160;
+  // Cap bottom inset when sheet is 'full' so fitBounds still frames cleanly for half/peek
+  const capped = Math.min(
+    Math.round(window.innerHeight * 0.56),
+    Math.max(120, visibleHeight + 14),
+  );
+  mapController.setBottomInset(capped);
 }
 
 function scheduleRouteCalculation(debounced = true): void {
@@ -759,6 +977,16 @@ async function runRouteCalculation(waypoints: Waypoint[]): Promise<void> {
 
     state.comparison = comparison;
     state.loading = false;
+
+    const shouldRevealOverview = autoFocusOverviewOnRoute || state.activeTab === 'route';
+    autoFocusOverviewOnRoute = false;
+    if (shouldRevealOverview) {
+      setActiveTab('overview');
+      if (bottomSheet?.isMobileViewport()) {
+        bottomSheet.setDetent('half', true);
+      }
+    }
+
     syncMapInsets();
     mapController.renderComparison(comparison, state.activeRouteId, true);
 
@@ -771,7 +999,6 @@ async function runRouteCalculation(waypoints: Waypoint[]): Promise<void> {
 
     const shareUrl = encodeStateToUrl(waypoints, state.prefs);
     window.history.replaceState({}, '', shareUrl);
-    showToast('Tap any colored route segment to inspect OSM tags · Drag A/B pins to adjust');
     announce(
       `Route ready. FahrrAdam Smooth is ${formatDistance(comparison.smooth.distanceMeters)}, smoothness score ${comparison.smooth.smoothnessScore} of 100.`,
     );
@@ -805,8 +1032,10 @@ function handleMapClick(lngLat: LngLat): void {
     label: `${lngLat.lat.toFixed(4)}, ${lngLat.lng.toFixed(4)}`,
   };
 
+  autoFocusOverviewOnRoute = true;
   waypointsPanel.render(state.waypoints);
   mapController.setWaypoints(state.waypoints);
+  syncPeekSummary();
   scheduleRouteCalculation(false);
   void resolveWaypointLabel(targetId, lngLat);
 }
@@ -821,6 +1050,7 @@ function handleWaypointDrag(waypointId: string, lngLat: LngLat): void {
 
   waypointsPanel.render(state.waypoints);
   mapController.setWaypoints(state.waypoints);
+  syncPeekSummary();
   scheduleRouteCalculation(false);
   void resolveWaypointLabel(target.id, lngLat);
 }
@@ -838,7 +1068,7 @@ function handleContextAction(action: MapContextAction, lngLat: LngLat): void {
     state.waypoints[endIdx] = { id: targetId, lng: lngLat.lng, lat: lngLat.lat, label: placeholder };
   } else {
     if (state.waypoints.length >= 6) {
-      showToast('Maximum 6 waypoints reached — remove a via point first.');
+      showToast('Maximum 6 waypoints reached — remove a via stop first.');
       return;
     }
     targetId = `wp-via-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
@@ -850,8 +1080,10 @@ function handleContextAction(action: MapContextAction, lngLat: LngLat): void {
     });
   }
 
+  autoFocusOverviewOnRoute = true;
   waypointsPanel.render(state.waypoints);
   mapController.setWaypoints(state.waypoints);
+  syncPeekSummary();
   scheduleRouteCalculation(false);
   void resolveWaypointLabel(targetId, lngLat);
 }
@@ -860,7 +1092,7 @@ function handleRouteHover(info: RouteHoverInfo | null): void {
   resultsPanel.setExternalHoverDistance(info ? info.distanceMeters : null);
 }
 
-function loadDemoRoute(demoId: string): void {
+function loadDemoRoute(demoId: string, silent = false): void {
   const demo = HAMBURG_DEMO_ROUTES.find((d) => d.id === demoId);
   if (!demo) return;
 
@@ -871,9 +1103,14 @@ function loadDemoRoute(demoId: string): void {
     { id: 'wp-end', ...demo.to },
   ];
   state.activeRouteId = 'smooth';
+  autoFocusOverviewOnRoute = true;
   waypointsPanel.render(state.waypoints, true);
   mapController.setWaypoints(state.waypoints);
+  syncPeekSummary();
   scheduleRouteCalculation(false);
+  if (!silent) {
+    showToast(`Loading ${demo.name}`);
+  }
 }
 
 function loadSavedRoute(saved: SavedRoute): void {
@@ -892,13 +1129,15 @@ function loadSavedRoute(saved: SavedRoute): void {
   }));
   state.prefs = { ...saved.prefs };
   state.activeRouteId = 'smooth';
+  autoFocusOverviewOnRoute = true;
 
   updatePreferenceControls();
   savePrefs(state.prefs);
   waypointsPanel.render(state.waypoints, true);
   mapController.setWaypoints(state.waypoints);
+  syncPeekSummary();
   scheduleRouteCalculation(false);
-  showToast(`Loaded route: ${saved.name}`);
+  showToast(`Loaded ${saved.name}`);
 }
 
 function swapWaypoints(): void {
@@ -906,6 +1145,7 @@ function swapWaypoints(): void {
   state.waypoints.reverse();
   waypointsPanel.render(state.waypoints, true);
   mapController.setWaypoints(state.waypoints);
+  syncPeekSummary();
   scheduleRouteCalculation(false);
   announce('Swapped start and destination');
 }
@@ -917,6 +1157,7 @@ function clearRoute(): void {
   cancelPendingRouteCalculation();
   cancelAllReverseGeocodes();
   gpsStartToken++;
+  autoFocusOverviewOnRoute = false;
 
   state.waypoints = [
     { id: 'wp-start', lng: Number.NaN, lat: Number.NaN, label: '' },
@@ -929,9 +1170,13 @@ function clearRoute(): void {
   waypointsPanel.render(state.waypoints, true);
   mapController.setWaypoints(state.waypoints);
   mapController.clearRoutes();
+  setActiveTab('route');
+  if (bottomSheet?.isMobileViewport()) {
+    bottomSheet.setDetent('half', true);
+  }
   syncResultsPanel();
   window.history.replaceState({}, '', window.location.pathname);
-  showToast('Route cleared — tap map to set new Start & Destination');
+  showToast('Route cleared — tap map or search to plan a ride');
   announce('Route cleared');
 }
 
@@ -940,6 +1185,9 @@ function toggleBasemap(): void {
   state.basemap = state.basemap === 'clean' ? 'cyclosm' : 'clean';
   mapController.setBasemapMode(state.basemap);
   btnBasemap?.setAttribute('aria-pressed', String(state.basemap === 'cyclosm'));
+  showToast(
+    state.basemap === 'cyclosm' ? 'CyclOSM bicycle map active' : 'Clean vector map active',
+  );
   announce(
     state.basemap === 'cyclosm' ? 'Switched to CyclOSM bike map' : 'Switched to clean vector map',
   );
@@ -1292,6 +1540,7 @@ function stopNavigation(restoreFocus = true): void {
 
   navState.snapshot = null;
   syncNavigationHud();
+  bottomSheet?.refresh();
   syncMapInsets();
 
   if (restoreFocus && navReturnFocusEl?.isConnected) {
@@ -1356,6 +1605,7 @@ function handleGpsStart(): void {
       waypointsPanel.render(state.waypoints, true);
       mapController.setWaypoints(state.waypoints);
       mapController.setGpsLocation(lngLat, true);
+      syncPeekSummary();
       scheduleRouteCalculation(false);
       void resolveWaypointLabel(startId, lngLat);
     },
@@ -1372,11 +1622,11 @@ function handleShare(): void {
   void (async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showToast('Shareable route link copied to clipboard!');
+      showToast('Shareable route link copied');
       announce('Shareable route link copied to clipboard');
     } catch {
       window.history.replaceState({}, '', shareUrl);
-      showToast('URL updated — copy from your address bar!');
+      showToast('URL updated — copy from your address bar');
     }
   })();
 }
@@ -1388,7 +1638,7 @@ function handleToggleFavorite(active: AnalyzedRoute): void {
   });
   renderSavedRoutesList();
   syncResultsPanel();
-  showToast(favorited ? 'Route saved to favorites ★' : 'Removed from saved favorites');
+  showToast(favorited ? 'Route saved to favorites' : 'Removed from favorites');
   announce(favorited ? 'Route saved to favorites' : 'Route removed from favorites');
 }
 
@@ -1399,51 +1649,6 @@ function isEditableElement(target: EventTarget | null): boolean {
       'input, textarea, select, [contenteditable="true"], [role="combobox"], [role="slider"], [role="menu"], [role="menuitem"]',
     ),
   );
-}
-
-function bindSheetSwipeGesture(): void {
-  const handle = document.getElementById('sheet-toggle');
-  const header = document.getElementById('sidebar-header');
-  const targets = [handle, header].filter((el): el is HTMLElement => el !== null);
-
-  for (const el of targets) {
-    let startY: number | null = null;
-    let swiped = false;
-
-    el.addEventListener('pointerdown', (e) => {
-      if (window.innerWidth >= 860) return;
-      // Don't hijack taps on header action buttons (?, Clear)
-      if (e.target instanceof Element && e.target.closest('.header-actions')) return;
-      startY = e.clientY;
-      swiped = false;
-    });
-
-    el.addEventListener('pointerup', (e) => {
-      if (startY === null || window.innerWidth >= 860) return;
-      const deltaY = e.clientY - startY;
-      startY = null;
-      if (Math.abs(deltaY) < 28) return;
-      swiped = true;
-      setSheetCollapsed(deltaY > 0);
-    });
-
-    el.addEventListener('pointercancel', () => {
-      startY = null;
-      swiped = false;
-    });
-
-    // Prevent the trailing click on the handle button from immediately undoing a swipe
-    if (el === handle) {
-      el.addEventListener('click', (e) => {
-        if (swiped) {
-          e.preventDefault();
-          swiped = false;
-          return;
-        }
-        setSheetCollapsed(!state.sheetCollapsed);
-      });
-    }
-  }
 }
 
 function bindEvents(): void {
@@ -1496,7 +1701,7 @@ function bindEvents(): void {
       updatePreferenceControls();
       savePrefs(state.prefs);
       scheduleRouteCalculation(false);
-      showToast(`Applied ${preset.name} profile`);
+      showToast(`${preset.name} profile applied`);
       announce(`Applied ${preset.name} rider profile`);
     });
   });
@@ -1506,12 +1711,69 @@ function bindEvents(): void {
     updatePreferenceControls();
     savePrefs(state.prefs);
     scheduleRouteCalculation(false);
+    showToast('Ride preferences reset');
+  });
+
+  // Segmented control tabs + WAI-ARIA arrow-key navigation
+  const tabOrder: PlannerTab[] = ['overview', 'route', 'ride'];
+  document.querySelectorAll<HTMLButtonElement>('.ios-seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset['tab'] as PlannerTab | undefined;
+      if (!tab) return;
+      setActiveTab(tab);
+      if (bottomSheet?.isMobileViewport() && bottomSheet.getDetent() === 'peek') {
+        bottomSheet.setDetent('half', true);
+      }
+    });
+
+    btn.addEventListener('keydown', (e) => {
+      const currentIdx = tabOrder.indexOf(state.activeTab);
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveTab(tabOrder[(currentIdx + 1) % tabOrder.length], true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveTab(tabOrder[(currentIdx - 1 + tabOrder.length) % tabOrder.length], true);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setActiveTab(tabOrder[0], true);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setActiveTab(tabOrder[tabOrder.length - 1], true);
+      }
+    });
+  });
+
+  // Route peek hero tap: open Route search when empty, expand from peek, or jump to Route editor
+  document.getElementById('sheet-peek-trigger')?.addEventListener('click', () => {
+    if (!state.comparison) {
+      setActiveTab('route');
+      if (bottomSheet?.isMobileViewport()) {
+        bottomSheet.setDetent('full', true);
+      }
+      const firstEmpty =
+        state.waypoints.find((w) => !Number.isFinite(w.lng) || !Number.isFinite(w.lat)) ??
+        state.waypoints[0];
+      if (firstEmpty) {
+        window.requestAnimationFrame(() => waypointsPanel.focusWaypoint(firstEmpty.id));
+      }
+      return;
+    }
+
+    if (bottomSheet?.isMobileViewport() && bottomSheet.getDetent() === 'peek') {
+      bottomSheet.setDetent('half', true);
+      return;
+    }
+
+    setActiveTab(state.activeTab === 'route' ? 'overview' : 'route');
   });
 
   document.getElementById('btn-swap')?.addEventListener('click', swapWaypoints);
   document.getElementById('btn-clear')?.addEventListener('click', clearRoute);
+  document.getElementById('btn-clear-route')?.addEventListener('click', clearRoute);
   document.getElementById('btn-gps-start')?.addEventListener('click', handleGpsStart);
   document.getElementById('btn-help')?.addEventListener('click', () => helpDialog.open());
+  document.getElementById('btn-help-mobile')?.addEventListener('click', () => helpDialog.open());
 
   document.querySelectorAll<HTMLButtonElement>('[data-demo-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1527,6 +1789,7 @@ function bindEvents(): void {
     state.showSignals = !state.showSignals;
     mapController.setShowSignals(state.showSignals);
     btnSignals.setAttribute('aria-pressed', String(state.showSignals));
+    showToast(state.showSignals ? 'Traffic light markers shown' : 'Traffic light markers hidden');
   });
 
   document.getElementById('btn-fit-route')?.addEventListener('click', () => {
@@ -1542,11 +1805,6 @@ function bindEvents(): void {
 
   document.getElementById('btn-follow-gps')?.addEventListener('click', toggleGpsFollow);
 
-  document.getElementById('sheet-summary-strip')?.addEventListener('click', () => {
-    setSheetCollapsed(false);
-  });
-
-  bindSheetSwipeGesture();
   window.addEventListener('resize', syncMapInsets);
 
   // Non-conflicting global keyboard shortcuts
@@ -1673,6 +1931,21 @@ function bootstrap(): void {
     },
   });
 
+  const sidebarEl = document.getElementById('sidebar');
+  const sheetChromeEl = document.getElementById('sheet-chrome');
+  const sheetHandleEl = document.getElementById('sheet-toggle');
+  if (sidebarEl && sheetChromeEl) {
+    bottomSheet = new BottomSheetController({
+      sheetEl: sidebarEl,
+      dragZoneEls: [sheetChromeEl],
+      handleBtnEl: sheetHandleEl,
+      initialDetent: 'half',
+      onDetentChange: () => {
+        syncMapInsets();
+      },
+    });
+  }
+
   const mapStageEl = document.querySelector<HTMLElement>('.map-stage');
   if (!mapStageEl) throw new Error('Map stage container missing.');
 
@@ -1742,12 +2015,19 @@ function bootstrap(): void {
     onChange: (waypoints, shouldRoute) => {
       state.waypoints = waypoints;
       mapController.setWaypoints(state.waypoints);
+      syncPeekSummary();
       if (shouldRoute) {
+        autoFocusOverviewOnRoute = true;
         scheduleRouteCalculation(false);
       }
     },
     onPickLocation: (lngLat) => {
       mapController.flyTo(lngLat, 14);
+    },
+    onInputFocus: () => {
+      if (bottomSheet?.isMobileViewport()) {
+        bottomSheet.setDetent('full', true);
+      }
     },
     onAnnounce: announce,
   });
@@ -1764,11 +2044,11 @@ function bootstrap(): void {
     onFlyTo: (lngLat, zoom = 16) => mapController.flyTo(lngLat, zoom),
     onExportGpx: (route) => {
       downloadGpx(route, getValidWaypoints(), { includeTurnWaypoints: true });
-      showToast('GPX with turn cues downloaded — open in OsmAnd, Komoot, or Organic Maps!');
+      showToast('GPX with turn cues downloaded');
     },
     onExportGeoJson: (route) => {
       downloadGeoJson(route, getValidWaypoints());
-      showToast('Analyzed GeoJSON downloaded!');
+      showToast('Analyzed GeoJSON downloaded');
     },
     onShare: handleShare,
     onToggleFavorite: handleToggleFavorite,
@@ -1777,8 +2057,10 @@ function bootstrap(): void {
   });
 
   waypointsPanel.render(state.waypoints, true);
+  setActiveTab('overview');
   syncResultsPanel();
   bindEvents();
+  bottomSheet?.refresh();
   syncMapInsets();
 
   if (getValidWaypoints().length >= 2) {
@@ -1787,7 +2069,7 @@ function bootstrap(): void {
   } else {
     // Load the flagship Eimsbüttel -> Elbphilharmonie Hamburg demo on first visit
     // so riders immediately see cobblestone & traffic-light avoidance in action.
-    loadDemoRoute('eimsbuettel-hafencity');
+    loadDemoRoute('eimsbuettel-hafencity', true);
   }
 }
 

@@ -1,17 +1,20 @@
 import { parseCoordinateQuery, searchPlaces } from '../routing/geocoder';
 import type { GeocoderResult, LngLat, Waypoint } from '../types';
 import { escapeHtml } from '../utils/html';
+import { iconSvg } from './icons';
 
 export interface WaypointsPanelCallbacks {
   getCenter: () => LngLat;
   onChange: (waypoints: Waypoint[], shouldRoute: boolean) => void;
   onPickLocation?: (lngLat: LngLat) => void;
   onAnnounce?: (message: string) => void;
+  onInputFocus?: (waypointId: string) => void;
 }
 
 interface RowState {
   waypointId: string;
   row: HTMLDivElement;
+  rail: HTMLDivElement;
   dot: HTMLSpanElement;
   inputWrap: HTMLDivElement;
   input: HTMLInputElement;
@@ -81,11 +84,13 @@ export class WaypointsPanel {
           ? 'wp-dot--end'
           : 'wp-dot--via';
       const placeholder = isStart
-        ? 'Start (search, paste coords, or tap map)'
+        ? 'Start — search or tap map'
         : isEnd
-          ? 'Destination (search, paste coords, or tap map)'
-          : `Via point ${idx}`;
+          ? 'Destination — search or tap map'
+          : `Via stop ${idx}`;
 
+      rowState.row.classList.toggle('is-first', isStart);
+      rowState.row.classList.toggle('is-last', isEnd);
       rowState.dot.className = `wp-dot ${dotClass}`;
       rowState.input.placeholder = placeholder;
       rowState.input.setAttribute('aria-label', placeholder);
@@ -105,25 +110,28 @@ export class WaypointsPanel {
       }
 
       if (!isStart && !isEnd) {
-        rowState.actionBtn.textContent = '✕';
+        rowState.actionBtn.innerHTML = iconSvg('close', 14);
         rowState.actionBtn.title = 'Remove via point';
         rowState.actionBtn.setAttribute('aria-label', `Remove via point ${idx}`);
         rowState.actionBtn.dataset['action'] = 'remove';
-        rowState.actionBtn.style.visibility = 'visible';
+        rowState.actionBtn.className = 'wp-action-btn wp-action-btn--remove';
+        rowState.actionBtn.hidden = false;
         rowState.actionBtn.tabIndex = 0;
       } else if (isEnd && waypoints.length < MAX_WAYPOINTS) {
-        rowState.actionBtn.textContent = '+';
+        rowState.actionBtn.innerHTML = iconSvg('plus', 15);
         rowState.actionBtn.title = 'Add intermediate via point';
         rowState.actionBtn.setAttribute('aria-label', 'Add intermediate via point');
         rowState.actionBtn.dataset['action'] = 'add';
-        rowState.actionBtn.style.visibility = 'visible';
+        rowState.actionBtn.className = 'wp-action-btn wp-action-btn--add';
+        rowState.actionBtn.hidden = false;
         rowState.actionBtn.tabIndex = 0;
       } else {
-        rowState.actionBtn.textContent = '';
+        rowState.actionBtn.innerHTML = '';
         rowState.actionBtn.title = '';
         rowState.actionBtn.removeAttribute('aria-label');
         rowState.actionBtn.dataset['action'] = 'none';
-        rowState.actionBtn.style.visibility = 'hidden';
+        rowState.actionBtn.className = 'wp-action-btn';
+        rowState.actionBtn.hidden = true;
         rowState.actionBtn.tabIndex = -1;
       }
 
@@ -153,9 +161,13 @@ export class WaypointsPanel {
     row.className = 'waypoint-row';
     row.dataset['waypointId'] = waypointId;
 
+    const rail = document.createElement('div');
+    rail.className = 'wp-rail';
+    rail.setAttribute('aria-hidden', 'true');
+
     const dot = document.createElement('span');
     dot.className = 'wp-dot';
-    dot.setAttribute('aria-hidden', 'true');
+    rail.append(dot);
 
     const inputWrap = document.createElement('div');
     inputWrap.className = 'wp-input-wrap';
@@ -167,6 +179,7 @@ export class WaypointsPanel {
     input.className = 'wp-input';
     input.autocomplete = 'off';
     input.spellcheck = false;
+    input.enterKeyHint = 'search';
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
     input.setAttribute('aria-haspopup', 'listbox');
@@ -181,11 +194,12 @@ export class WaypointsPanel {
 
     const actionBtn = document.createElement('button');
     actionBtn.type = 'button';
-    actionBtn.className = 'btn btn--icon btn--sm';
+    actionBtn.className = 'wp-action-btn';
 
     const rowState: RowState = {
       waypointId,
       row,
+      rail,
       dot,
       inputWrap,
       input,
@@ -197,6 +211,10 @@ export class WaypointsPanel {
       results: [],
       activeIndex: -1,
     };
+
+    input.addEventListener('focus', () => {
+      this.callbacks.onInputFocus?.(rowState.waypointId);
+    });
 
     input.addEventListener('input', () => {
       const idx = this.waypoints.findIndex((w) => w.id === rowState.waypointId);
@@ -328,7 +346,7 @@ export class WaypointsPanel {
     });
 
     inputWrap.append(input, listbox);
-    row.append(dot, inputWrap, actionBtn);
+    row.append(rail, inputWrap, actionBtn);
     return rowState;
   }
 
@@ -368,6 +386,7 @@ export class WaypointsPanel {
 
     if (rowState.results.length === 0) {
       rowState.listbox.hidden = true;
+      rowState.row.classList.remove('is-suggestions-open');
       rowState.input.setAttribute('aria-expanded', 'false');
       return;
     }
@@ -384,13 +403,21 @@ export class WaypointsPanel {
       btn.tabIndex = -1;
       btn.className = 'wp-suggestion-btn';
 
+      const leadIcon = iconSvg(
+        result.isCoordinate ? 'locate' : 'pin',
+        15,
+        'wp-suggestion-icon',
+      );
       const coordBadge = result.isCoordinate
         ? '<span class="wp-coord-badge">Coords</span>'
         : '';
 
       btn.innerHTML = `
-        <span class="wp-suggestion-primary">${escapeHtml(result.label)}${coordBadge}</span>
-        ${result.sublabel ? `<span class="wp-suggestion-sub">${escapeHtml(result.sublabel)}</span>` : ''}
+        <span class="wp-suggestion-lead" aria-hidden="true">${leadIcon}</span>
+        <span class="wp-suggestion-copy">
+          <span class="wp-suggestion-primary">${escapeHtml(result.label)}${coordBadge}</span>
+          ${result.sublabel ? `<span class="wp-suggestion-sub">${escapeHtml(result.sublabel)}</span>` : ''}
+        </span>
       `;
 
       // Prevent input blur before click fires while keeping click accessible for pointer & AT
@@ -409,12 +436,14 @@ export class WaypointsPanel {
     });
 
     rowState.listbox.hidden = false;
+    rowState.row.classList.add('is-suggestions-open');
     rowState.input.setAttribute('aria-expanded', 'true');
   }
 
   private openListbox(rowState: RowState, initialIndex: number): void {
     if (rowState.results.length === 0) return;
     rowState.listbox.hidden = false;
+    rowState.row.classList.add('is-suggestions-open');
     rowState.input.setAttribute('aria-expanded', 'true');
     this.setActiveOption(rowState, initialIndex);
   }
@@ -445,6 +474,7 @@ export class WaypointsPanel {
 
   private closeListbox(rowState: RowState, clearResults: boolean): void {
     rowState.listbox.hidden = true;
+    rowState.row.classList.remove('is-suggestions-open');
     rowState.input.setAttribute('aria-expanded', 'false');
     rowState.input.removeAttribute('aria-activedescendant');
     rowState.activeIndex = -1;
@@ -475,6 +505,7 @@ export class WaypointsPanel {
     };
 
     rowState.input.value = formattedLabel;
+    rowState.input.blur();
     this.callbacks.onPickLocation?.({ lng: picked.lng, lat: picked.lat });
     this.callbacks.onChange(this.waypoints, true);
   }

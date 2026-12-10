@@ -146,8 +146,8 @@ function ensureNavOverlayStyles(): void {
   style.textContent = `
 :where(.nav-rider-puck) {
   position: relative;
-  inline-size: 44px;
-  block-size: 44px;
+  inline-size: 46px;
+  block-size: 46px;
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -155,10 +155,12 @@ function ensureNavOverlayStyles(): void {
 }
 :where(.nav-rider-puck__halo) {
   position: absolute;
-  inset: 2px;
+  inset: 3px;
   border-radius: 50%;
-  background: rgba(15, 118, 110, 0.24);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.65);
+  background: rgba(0, 135, 90, 0.22);
+  box-shadow:
+    0 0 0 2.5px rgba(255, 255, 255, 0.92),
+    0 4px 12px rgba(15, 23, 42, 0.24);
 }
 :where(.nav-rider-puck__rotor) {
   position: relative;
@@ -168,7 +170,7 @@ function ensureNavOverlayStyles(): void {
   place-items: center;
   transform: rotate(var(--rider-bearing, 0deg));
   will-change: transform;
-  filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.42));
+  filter: drop-shadow(0 3px 8px rgba(3, 24, 17, 0.42));
 }
 :where(.nav-rider-puck__svg) {
   inline-size: 30px;
@@ -176,11 +178,13 @@ function ensureNavOverlayStyles(): void {
   display: block;
 }
 :where(.nav-rider-puck.is-off-route .nav-rider-puck__halo) {
-  background: rgba(239, 68, 68, 0.28);
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.72);
+  background: rgba(239, 68, 68, 0.26);
+  box-shadow:
+    0 0 0 2.5px rgba(255, 255, 255, 0.92),
+    0 4px 12px rgba(185, 28, 28, 0.34);
 }
 :where(.nav-rider-puck.is-off-route .nav-rider-puck__arrow-fill) {
-  fill: #ef4444;
+  fill: #dc2626;
 }
 `;
   document.head.append(style);
@@ -204,7 +208,7 @@ function createRiderPuckElement(): HTMLDivElement {
   rotor.innerHTML =
     '<svg class="nav-rider-puck__svg" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">' +
     '<path class="nav-rider-puck__arrow-fill" d="M16 3L27.5 27L16 21.8L4.5 27L16 3Z" ' +
-    'fill="#0f766e" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>' +
+    'fill="#00875a" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>' +
     '</svg>';
 
   root.append(halo, rotor);
@@ -253,9 +257,9 @@ export class NavigationMapOverlay {
     this.isDarkBasemap = isDarkBasemap;
     if (!this.map.isStyleLoaded()) return;
 
-    const accentColor = isDarkBasemap ? '#2dd4bf' : '#0f766e';
-    const contrastStroke = isDarkBasemap ? '#020617' : '#ffffff';
-    const completedColor = isDarkBasemap ? '#475569' : '#94a3b8';
+    const accentColor = isDarkBasemap ? '#30d158' : '#00875a';
+    const contrastStroke = isDarkBasemap ? '#0b0d0e' : '#ffffff';
+    const completedColor = isDarkBasemap ? '#485461' : '#94a3b8';
 
     if (!this.map.getSource(COMPLETED_SOURCE_ID)) {
       this.map.addSource(COMPLETED_SOURCE_ID, {

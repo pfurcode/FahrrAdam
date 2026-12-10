@@ -1,53 +1,90 @@
-/* FahrrAdam — Turn-by-Turn Navigation HUD & Rider Puck (Modern Web Guidance) */
+/* FahrrAdam — iPhone Handlebar Turn-by-Turn Navigation Cockpit (iOS 18 HIG + Modern Web Guidance) */
 
 :root {
-  /* Navigation HUD raw light/dark tokens (all >= WCAG AA contrast) */
-  --nav-card-bg-light: #0d5c56;
-  --nav-card-bg-dark: #094843;
-  --nav-card-arrived-bg-light: #047857;
+  /* Handlebar cockpit tokens — ultra-high-contrast pine-obsidian + Signal Emerald */
+  --nav-card-bg-light: #082b22;
+  --nav-card-bg-dark: #0a241d;
+  --nav-card-arrived-bg-light: #046c4e;
   --nav-card-arrived-bg-dark: #065f46;
-  --nav-then-bg-light: #08403b;
-  --nav-then-bg-dark: #062f2c;
-  --nav-card-text: #ffffff;
-  --nav-card-muted: rgba(255, 255, 255, 0.84);
-  --nav-card-pill-bg: rgba(255, 255, 255, 0.16);
-  --nav-card-pill-hover: rgba(255, 255, 255, 0.26);
-  --nav-card-border: rgba(255, 255, 255, 0.22);
+  --nav-then-bg-light: #051d17;
+  --nav-then-bg-dark: #041813;
 
-  --nav-danger-bg-light: #b91c1c;
+  --nav-card-text: #ffffff;
+  --nav-card-muted: rgba(255, 255, 255, 0.78);
+  --nav-card-pill-bg: rgba(255, 255, 255, 0.12);
+  --nav-card-pill-hover: rgba(255, 255, 255, 0.22);
+  --nav-card-border: rgba(255, 255, 255, 0.14);
+  --nav-card-specular: rgba(255, 255, 255, 0.16);
+
+  /* iOS crimson destructive controls (WCAG AA+ >= 4.8:1 with #ffffff) */
+  --nav-danger-bg-light: #dc2626;
   --nav-danger-bg-dark: #dc2626;
-  --nav-danger-hover-light: #991b1b;
-  --nav-danger-hover-dark: #b91c1c;
+  --nav-danger-hover-light: #b91c1c;
+  --nav-danger-hover-dark: #ef4444;
   --nav-danger-text: #ffffff;
 
-  --nav-offroute-bg-light: #991b1b;
-  --nav-offroute-bg-dark: #7f1d1d;
+  --nav-offroute-bg-light: rgba(185, 28, 28, 0.94);
+  --nav-offroute-bg-dark: rgba(153, 27, 27, 0.94);
 
-  --nav-cta-bg-light: #047857;
-  --nav-cta-bg-dark: #10b981;
-  --nav-cta-hover-light: #065f46;
-  --nav-cta-hover-dark: #34d399;
-  --nav-cta-text-light: #ffffff;
-  --nav-cta-text-dark: #03221a;
+  /* Alert frosted pill surfaces (sunlight-legible high contrast) */
+  --nav-alert-bad-bg-light: rgba(254, 242, 242, 0.94);
+  --nav-alert-bad-bg-dark: rgba(54, 15, 19, 0.92);
+  --nav-alert-bad-text-light: #991b1b;
+  --nav-alert-bad-text-dark: #fecaca;
+  --nav-alert-bad-accent: #ef4444;
 
-  --nav-dock-shadow-light: 0 10px 30px rgba(8, 25, 30, 0.2);
-  --nav-dock-shadow-dark: 0 12px 34px rgba(0, 0, 0, 0.48);
+  --nav-alert-warn-bg-light: rgba(255, 251, 235, 0.95);
+  --nav-alert-warn-bg-dark: rgba(52, 33, 8, 0.92);
+  --nav-alert-warn-text-light: #92400e;
+  --nav-alert-warn-text-dark: #fde68a;
+  --nav-alert-warn-accent: #f59e0b;
 
-  --nav-progress-track-light: #d7e2e6;
-  --nav-progress-track-dark: #283840;
+  /* Primary Navigate CTA */
+  --nav-cta-bg-light: var(--brand-light, #00875a);
+  --nav-cta-bg-dark: var(--brand-dark, #30d158);
+  --nav-cta-hover-light: var(--brand-hover-light, #006e49);
+  --nav-cta-hover-dark: var(--brand-hover-dark, #4de071);
+  --nav-cta-text-light: var(--brand-text-light, #ffffff);
+  --nav-cta-text-dark: var(--brand-text-dark, #04210d);
 
-  /* Fallbacks for browsers without light-dark() */
+  /* Dock, segmented control & progress */
+  --nav-card-shadow-light: 0 14px 36px rgba(3, 18, 14, 0.3), 0 2px 6px rgba(3, 18, 14, 0.16);
+  --nav-card-shadow-dark: 0 16px 42px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.34);
+
+  --nav-dock-shadow-light: 0 14px 38px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --nav-dock-shadow-dark: 0 16px 44px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.35);
+
+  --nav-progress-track-light: rgba(17, 19, 21, 0.1);
+  --nav-progress-track-dark: rgba(255, 255, 255, 0.14);
+
+  --nav-segment-active-light: #ffffff;
+  --nav-segment-active-dark: rgba(255, 255, 255, 0.18);
+  --nav-segment-shadow-light: 0 1px 4px rgba(15, 23, 42, 0.14), 0 0.5px 1px rgba(15, 23, 42, 0.08);
+  --nav-segment-shadow-dark: 0 1px 4px rgba(0, 0, 0, 0.42);
+
+  --nav-puck-pulse-light: rgba(0, 135, 90, 0.3);
+  --nav-puck-pulse-dark: rgba(48, 209, 88, 0.34);
+
+  /* Resolved semantic tokens (light default + dark media fallback + light-dark()) */
   --nav-card-bg: var(--nav-card-bg-light);
   --nav-card-arrived-bg: var(--nav-card-arrived-bg-light);
   --nav-then-bg: var(--nav-then-bg-light);
   --nav-danger-bg: var(--nav-danger-bg-light);
   --nav-danger-hover: var(--nav-danger-hover-light);
   --nav-offroute-bg: var(--nav-offroute-bg-light);
+  --nav-alert-bad-bg: var(--nav-alert-bad-bg-light);
+  --nav-alert-bad-text: var(--nav-alert-bad-text-light);
+  --nav-alert-warn-bg: var(--nav-alert-warn-bg-light);
+  --nav-alert-warn-text: var(--nav-alert-warn-text-light);
   --nav-cta-bg: var(--nav-cta-bg-light);
   --nav-cta-hover: var(--nav-cta-hover-light);
   --nav-cta-text: var(--nav-cta-text-light);
+  --nav-card-shadow: var(--nav-card-shadow-light);
   --nav-dock-shadow: var(--nav-dock-shadow-light);
   --nav-progress-track: var(--nav-progress-track-light);
+  --nav-segment-active: var(--nav-segment-active-light);
+  --nav-segment-shadow: var(--nav-segment-shadow-light);
+  --nav-puck-pulse: var(--nav-puck-pulse-light);
 
   @media (prefers-color-scheme: dark) {
     --nav-card-bg: var(--nav-card-bg-dark);
@@ -56,11 +93,19 @@
     --nav-danger-bg: var(--nav-danger-bg-dark);
     --nav-danger-hover: var(--nav-danger-hover-dark);
     --nav-offroute-bg: var(--nav-offroute-bg-dark);
+    --nav-alert-bad-bg: var(--nav-alert-bad-bg-dark);
+    --nav-alert-bad-text: var(--nav-alert-bad-text-dark);
+    --nav-alert-warn-bg: var(--nav-alert-warn-bg-dark);
+    --nav-alert-warn-text: var(--nav-alert-warn-text-dark);
     --nav-cta-bg: var(--nav-cta-bg-dark);
     --nav-cta-hover: var(--nav-cta-hover-dark);
     --nav-cta-text: var(--nav-cta-text-dark);
+    --nav-card-shadow: var(--nav-card-shadow-dark);
     --nav-dock-shadow: var(--nav-dock-shadow-dark);
     --nav-progress-track: var(--nav-progress-track-dark);
+    --nav-segment-active: var(--nav-segment-active-dark);
+    --nav-segment-shadow: var(--nav-segment-shadow-dark);
+    --nav-puck-pulse: var(--nav-puck-pulse-dark);
   }
 
   @supports (color: light-dark(white, black)) {
@@ -79,12 +124,36 @@
       var(--nav-offroute-bg-light),
       var(--nav-offroute-bg-dark)
     );
+    --nav-alert-bad-bg: light-dark(
+      var(--nav-alert-bad-bg-light),
+      var(--nav-alert-bad-bg-dark)
+    );
+    --nav-alert-bad-text: light-dark(
+      var(--nav-alert-bad-text-light),
+      var(--nav-alert-bad-text-dark)
+    );
+    --nav-alert-warn-bg: light-dark(
+      var(--nav-alert-warn-bg-light),
+      var(--nav-alert-warn-bg-dark)
+    );
+    --nav-alert-warn-text: light-dark(
+      var(--nav-alert-warn-text-light),
+      var(--nav-alert-warn-text-dark)
+    );
     --nav-cta-bg: light-dark(var(--nav-cta-bg-light), var(--nav-cta-bg-dark));
     --nav-cta-hover: light-dark(var(--nav-cta-hover-light), var(--nav-cta-hover-dark));
     --nav-cta-text: light-dark(var(--nav-cta-text-light), var(--nav-cta-text-dark));
     --nav-progress-track: light-dark(
       var(--nav-progress-track-light),
       var(--nav-progress-track-dark)
+    );
+    --nav-segment-active: light-dark(
+      var(--nav-segment-active-light),
+      var(--nav-segment-active-dark)
+    );
+    --nav-puck-pulse: light-dark(
+      var(--nav-puck-pulse-light),
+      var(--nav-puck-pulse-dark)
     );
   }
 }
@@ -97,8 +166,9 @@
 .nav-cta-row .btn--nav {
   inline-size: 100%;
   justify-content: center;
-  min-block-size: 2.55rem;
-  font-size: 0.9rem;
+  min-block-size: 2.85rem;
+  font-size: 0.94rem;
+  border-radius: var(--r-md, 0.95rem);
 }
 
 .btn--nav {
@@ -106,7 +176,12 @@
   border-color: var(--nav-cta-bg);
   color: var(--nav-cta-text);
   font-weight: 700;
-  box-shadow: 0 3px 12px rgba(4, 120, 87, 0.28);
+  letter-spacing: -0.01em;
+  box-shadow: 0 4px 14px rgba(0, 135, 90, 0.28);
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    border-color var(--dur-fast, 150ms) ease,
+    transform var(--dur-fast, 150ms) var(--ease-spring, ease);
 }
 
 .btn--nav:hover {
@@ -115,12 +190,18 @@
   color: var(--nav-cta-text);
 }
 
+.btn--nav:active {
+  transform: scale(0.98);
+}
+
 .btn--nav:focus-visible {
   outline: 3px solid var(--brand);
   outline-offset: 2px;
 }
 
-/* Fullscreen Navigation Mode Shell */
+/* ==========================================================================
+   Fullscreen Navigation Mode Shell
+   ========================================================================== */
 .app-shell.is-navigating {
   grid-template-columns: 1fr;
   grid-template-rows: 1fr;
@@ -128,6 +209,7 @@
 
 .app-shell.is-navigating .sidebar,
 .app-shell.is-navigating .map-floating-top,
+.app-shell.is-navigating .map-brand-pill,
 .app-shell.is-navigating .map-hint-toast {
   display: none;
 }
@@ -138,7 +220,9 @@
   block-size: 100dvh;
 }
 
-/* HUD Root Overlay (pointer-events pass through to map between cards) */
+/* ==========================================================================
+   HUD Root Overlay (pointer-events pass through to map between cards)
+   ========================================================================== */
 .nav-hud {
   position: absolute;
   inset: 0;
@@ -147,7 +231,7 @@
   flex-direction: column;
   justify-content: space-between;
   padding-block-start: max(0.75rem, env(safe-area-inset-top, 0px));
-  padding-block-end: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  padding-block-end: max(0.5rem, env(safe-area-inset-bottom, 0px));
   padding-inline-start: max(0.75rem, env(safe-area-inset-left, 0px));
   padding-inline-end: max(0.75rem, env(safe-area-inset-right, 0px));
   pointer-events: none;
@@ -159,13 +243,21 @@
   display: none;
 }
 
-/* Top Maneuver Stack */
+/* ==========================================================================
+   1. Dynamic-Island-Safe Top Maneuver Banner & Attached "Then" Shelf
+   ========================================================================== */
 .nav-top-stack {
-  inline-size: min(100%, 34rem);
+  inline-size: min(100%, 31rem);
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.42rem;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.nav-banner-group {
+  display: flex;
+  flex-direction: column;
   pointer-events: none;
 }
 
@@ -178,37 +270,48 @@
 }
 
 .nav-maneuver-card {
+  position: relative;
+  z-index: 2;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.78rem 0.85rem;
-  border-radius: 1rem;
-  background: var(--nav-card-bg);
+  gap: 0.8rem;
+  padding: 0.85rem 0.9rem;
+  border-radius: 22px;
+  background-color: var(--nav-card-bg);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.05) 0%,
+    rgba(0, 0, 0, 0.08) 100%
+  );
   color: var(--nav-card-text);
   border: 1px solid var(--nav-card-border);
-  box-shadow: var(--nav-dock-shadow);
-  transition: background-color 180ms ease;
+  box-shadow:
+    inset 0 1px 0 var(--nav-card-specular),
+    var(--nav-card-shadow);
+  transition: background-color var(--dur-med, 280ms) ease;
 }
 
 .nav-maneuver-card.is-arrived {
-  background: var(--nav-card-arrived-bg);
+  background-color: var(--nav-card-arrived-bg);
 }
 
 .nav-maneuver-icon {
-  inline-size: 3.1rem;
-  block-size: 3.1rem;
+  inline-size: 54px;
+  block-size: 54px;
   display: grid;
   place-items: center;
-  border-radius: 0.75rem;
-  background: var(--nav-card-pill-bg);
-  color: var(--nav-card-text);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  color: #ffffff;
   flex-shrink: 0;
 }
 
 .nav-maneuver-icon svg {
-  inline-size: 2.35rem;
-  block-size: 2.35rem;
+  inline-size: 2.45rem;
+  block-size: 2.45rem;
   display: block;
 }
 
@@ -216,93 +319,130 @@
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.16rem;
+  gap: 0.24rem;
 }
 
 .nav-maneuver-meta {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 0.48rem;
 }
 
 .nav-distance {
   display: inline-flex;
   align-items: baseline;
-  gap: 0.2rem;
+  gap: 0.18rem;
   font-variant-numeric: tabular-nums;
-  line-height: 1.05;
+  line-height: 1;
 }
 
 .nav-distance-val {
-  font-size: clamp(1.5rem, 4.5cqi, 2.05rem);
+  font-size: clamp(1.75rem, 6cqi, 2.3rem);
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
+  color: #ffffff;
 }
 
 .nav-distance-unit {
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--nav-card-muted);
+  letter-spacing: -0.01em;
 }
 
+/* Refined Surface Quality Pill */
 .nav-surface-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.32rem;
-  padding: 0.14rem 0.5rem;
-  border-radius: 999px;
-  background: var(--nav-card-pill-bg);
-  color: var(--nav-card-text);
+  gap: 0.36rem;
+  padding: 0.2rem 0.56rem;
+  border-radius: var(--r-pill, 9999px);
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
   font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
 .nav-surface-dot {
-  inline-size: 0.52rem;
-  block-size: 0.52rem;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
   border-radius: 50%;
   flex-shrink: 0;
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.7);
+  background-color: var(--surface-unknown, #8e8e93);
+}
+
+.nav-surface-dot--smooth {
+  background-color: var(--surface-smooth, #10b981);
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.75);
+}
+
+.nav-surface-dot--paving_stones {
+  background-color: var(--surface-pavers, #f59e0b);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.75);
+}
+
+.nav-surface-dot--cobblestone {
+  background-color: var(--surface-cobble, #ef4444);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.8);
+}
+
+.nav-surface-dot--unpaved {
+  background-color: var(--surface-unpaved, #d97706);
+  box-shadow: 0 0 8px rgba(217, 119, 6, 0.75);
+}
+
+.nav-surface-dot--unknown {
+  background-color: var(--surface-unknown, #8e8e93);
 }
 
 .nav-maneuver-text {
   margin: 0;
-  font-size: clamp(1rem, 3.2cqi, 1.2rem);
-  font-weight: 750;
-  line-height: 1.25;
+  font-size: clamp(1.06rem, 3.4cqi, 1.25rem);
+  font-weight: 700;
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+  color: #ffffff;
   text-wrap: balance;
   overflow-wrap: break-word;
 }
 
+/* Compact Circular Step-Preview Chevrons */
 .nav-step-controls {
   display: flex;
   flex-direction: column;
-  gap: 0.32rem;
+  gap: 0.36rem;
   flex-shrink: 0;
 }
 
 .nav-step-btn {
   display: grid;
   place-items: center;
-  min-inline-size: 2rem;
-  min-block-size: 2rem;
-  padding: 0.2rem;
-  border-radius: 0.55rem;
-  border: 1px solid var(--nav-card-border);
+  min-inline-size: 2.15rem;
+  min-block-size: 2.15rem;
+  padding: 0;
+  border-radius: var(--r-pill, 9999px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   background: var(--nav-card-pill-bg);
-  color: var(--nav-card-text);
+  color: #ffffff;
   font-family: inherit;
-  font-size: 0.72rem;
-  font-weight: 700;
   cursor: pointer;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    opacity var(--dur-fast, 150ms) ease,
+    transform var(--dur-fast, 150ms) var(--ease-spring, ease);
 }
 
 .nav-step-btn:hover:not(:disabled) {
   background: var(--nav-card-pill-hover);
+}
+
+.nav-step-btn:active:not(:disabled) {
+  transform: scale(0.92);
 }
 
 .nav-step-btn:focus-visible {
@@ -311,36 +451,43 @@
 }
 
 .nav-step-btn:disabled {
-  opacity: 0.35;
+  opacity: 0.28;
   cursor: not-allowed;
 }
 
-/* Secondary "Then" Bar */
+/* Seamless Attached "Then" Shelf (Apple Maps tucked dark emerald pill) */
 .nav-then-bar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 0.48rem;
-  padding: 0.42rem 0.8rem;
-  border-radius: 0.75rem;
+  gap: 0.5rem;
+  margin-inline: 0.85rem;
+  margin-block-start: -0.45rem;
+  padding: 0.85rem 0.9rem 0.48rem;
+  border-radius: 0 0 16px 16px;
   background: var(--nav-then-bg);
-  color: var(--nav-card-text);
-  border: 1px solid var(--nav-card-border);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  color: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-block-start: 0;
+  box-shadow: 0 10px 24px rgba(3, 18, 14, 0.28);
   font-size: 0.84rem;
   font-weight: 650;
+  letter-spacing: -0.005em;
 }
 
 .nav-then-icon {
-  inline-size: 1.35rem;
-  block-size: 1.35rem;
+  inline-size: 1.3rem;
+  block-size: 1.3rem;
   display: grid;
   place-items: center;
+  color: #ffffff;
   flex-shrink: 0;
 }
 
 .nav-then-icon svg {
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
+  inline-size: 1.2rem;
+  block-size: 1.2rem;
   display: block;
 }
 
@@ -348,55 +495,82 @@
   flex: 1;
   min-inline-size: 0;
   overflow-wrap: break-word;
+  line-height: 1.28;
 }
 
 .nav-then-dist {
   font-size: 0.78rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--nav-card-muted);
   white-space: nowrap;
 }
 
-/* Smoothness & Traffic Signal Alert Strip */
+/* High-Visibility Hazard & Signal Pills */
 .nav-alert-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.38rem;
+  gap: 0.42rem;
   pointer-events: none;
 }
 
 .nav-alert-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.38rem;
-  padding: 0.36rem 0.72rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
+  gap: 0.45rem;
+  padding: 0.42rem 0.78rem;
+  border-radius: 14px;
+  font-size: 0.8rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  border: 1.5px solid var(--border-color);
-  background: var(--bg-elevated);
+  letter-spacing: -0.005em;
+  border: 1px solid var(--border-color);
+  background: var(--bg-glass-strong);
   color: var(--text-primary);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  box-shadow:
+    inset 0 1px 0 var(--specular-line),
+    var(--shadow-glass);
+}
+
+.nav-alert-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .nav-alert-pill--bad {
-  background: var(--status-bad-bg);
-  color: var(--status-bad-text);
-  border-color: var(--status-bad-text);
+  background: var(--nav-alert-bad-bg);
+  color: var(--nav-alert-bad-text);
+  border-color: rgba(239, 68, 68, 0.36);
+  border-inline-start: 4px solid var(--nav-alert-bad-accent);
+}
+
+.nav-alert-pill--bad .nav-alert-icon-wrap {
+  color: var(--nav-alert-bad-accent);
 }
 
 .nav-alert-pill--warn {
-  background: var(--status-warn-bg);
-  color: var(--status-warn-text);
-  border-color: var(--status-warn-text);
+  background: var(--nav-alert-warn-bg);
+  color: var(--nav-alert-warn-text);
+  border-color: rgba(245, 158, 11, 0.4);
+  border-inline-start: 4px solid var(--nav-alert-warn-accent);
+}
+
+.nav-alert-pill--warn .nav-alert-icon-wrap {
+  color: var(--nav-alert-warn-accent);
 }
 
 .nav-alert-pill--signal {
-  background: var(--bg-elevated);
+  background: var(--bg-glass-strong);
   color: var(--text-primary);
   border-color: var(--border-color);
+}
+
+.nav-alert-pill--signal .nav-alert-icon-wrap {
+  color: var(--brand);
 }
 
 /* Off-Route & GPS Status Banners */
@@ -406,66 +580,109 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.55rem 0.8rem;
-  border-radius: 0.8rem;
+  gap: 0.55rem;
+  padding: 0.58rem 0.72rem 0.58rem 0.85rem;
+  border-radius: 16px;
   font-size: 0.84rem;
   font-weight: 700;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+  -webkit-backdrop-filter: saturate(180%) blur(22px);
+  backdrop-filter: saturate(180%) blur(22px);
+  box-shadow: var(--shadow-glass);
+}
+
+.nav-banner-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.nav-banner-icon {
+  flex-shrink: 0;
 }
 
 .nav-offroute-banner {
   background: var(--nav-offroute-bg);
   color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 12px 30px rgba(153, 27, 27, 0.36);
 }
 
 .nav-gps-banner {
-  background: var(--bg-elevated);
+  background: var(--bg-glass-strong);
   color: var(--text-primary);
-  border: 1.5px solid var(--border-color);
-  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-color);
+  box-shadow:
+    inset 0 1px 0 var(--specular-line),
+    var(--shadow-glass);
+}
+
+.nav-gps-banner .nav-banner-icon {
+  color: var(--brand);
 }
 
 .nav-gps-banner.is-error {
-  background: var(--status-bad-bg);
-  color: var(--status-bad-text);
-  border-color: var(--status-bad-text);
+  background: var(--nav-alert-bad-bg);
+  color: var(--nav-alert-bad-text);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.nav-gps-banner.is-error .nav-banner-icon {
+  color: var(--nav-alert-bad-accent);
 }
 
 .nav-offroute-text,
 .nav-gps-text {
-  flex: 1;
   min-inline-size: 0;
   overflow-wrap: break-word;
+  line-height: 1.28;
 }
 
 .nav-alert-action-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: 2rem;
-  padding: 0.28rem 0.72rem;
-  border-radius: 999px;
-  border: 1.5px solid currentColor;
-  background: rgba(255, 255, 255, 0.16);
-  color: inherit;
+  min-block-size: 2.15rem;
+  padding: 0.32rem 0.85rem;
+  border-radius: var(--r-pill, 9999px);
+  border: 0;
+  background: var(--brand);
+  color: var(--brand-text);
   font-family: inherit;
   font-size: 0.78rem;
-  font-weight: 750;
+  font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    opacity var(--dur-fast, 150ms) ease,
+    transform var(--dur-fast, 150ms) var(--ease-spring, ease);
 }
 
-.nav-alert-action-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.28);
+.nav-alert-action-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.nav-offroute-banner .nav-alert-action-btn {
+  background: #ffffff;
+  color: #b91c1c;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.nav-offroute-banner .nav-alert-action-btn:hover:not(:disabled) {
+  background: #fef2f2;
 }
 
 .nav-gps-banner.is-error .nav-alert-action-btn {
-  background: var(--status-bad-text);
-  border-color: var(--status-bad-text);
-  color: var(--bg-surface);
+  background: var(--nav-danger-bg);
+  color: #ffffff;
+}
+
+.nav-gps-banner.is-error .nav-alert-action-btn:hover:not(:disabled) {
+  background: var(--nav-danger-hover);
 }
 
 .nav-alert-action-btn:focus-visible {
@@ -478,18 +695,20 @@
 }
 
 .nav-alert-action-btn:disabled {
-  opacity: 0.65;
+  opacity: 0.68;
   cursor: wait;
 }
 
-/* Middle Band & Floating Side Action Column */
+/* ==========================================================================
+   2. Right-Edge Floating Frosted Glass Controls
+   ========================================================================== */
 .nav-middle-band {
   flex: 1;
   min-block-size: 0;
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
-  padding-block: 0.6rem;
+  padding-block: 0.65rem;
   pointer-events: none;
 }
 
@@ -497,7 +716,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 0.45rem;
+  gap: 0.55rem;
   pointer-events: none;
 }
 
@@ -506,35 +725,71 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.35rem;
-  min-block-size: 2.5rem;
-  min-inline-size: 2.5rem;
-  padding: 0.42rem 0.78rem;
-  border-radius: 999px;
+  gap: 0.42rem;
+  min-block-size: 48px;
+  min-inline-size: 48px;
+  padding: 0.5rem 0.95rem;
+  border-radius: var(--r-pill, 9999px);
   border: 1px solid var(--border-color);
-  background: var(--bg-elevated);
+  background: var(--bg-glass-strong);
   color: var(--text-primary);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.18);
+  -webkit-backdrop-filter: saturate(180%) blur(22px);
+  backdrop-filter: saturate(180%) blur(22px);
+  box-shadow:
+    inset 0 1px 0 var(--specular-line),
+    var(--shadow-glass);
   font-family: inherit;
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    border-color var(--dur-fast, 150ms) ease,
+    color var(--dur-fast, 150ms) ease,
+    transform var(--dur-fast, 150ms) var(--ease-spring, ease);
 }
 
-.nav-side-btn--icon {
-  padding: 0.42rem;
+.nav-side-btn--circle {
+  inline-size: 48px;
+  block-size: 48px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.nav-side-btn--camera {
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nav-side-btn__icon {
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.nav-side-btn__sublabel {
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 .nav-side-btn:hover {
-  border-color: var(--brand);
+  border-color: var(--border-strong);
+}
+
+.nav-side-btn:active {
+  transform: scale(0.93);
 }
 
 .nav-side-btn[aria-pressed='true'] {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: var(--brand-text);
+  color: var(--brand);
+  border-color: var(--brand-soft-border);
+}
+
+.nav-side-btn[aria-pressed='false'] {
+  color: var(--text-secondary);
 }
 
 .nav-side-btn:focus-visible {
@@ -542,32 +797,44 @@
   outline-offset: 2px;
 }
 
+/* Prominent Emerald Glass Re-center Pill */
 .nav-recenter-btn {
   background: var(--nav-card-bg);
-  border-color: var(--nav-card-border);
-  color: var(--nav-card-text);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  padding-inline: 1rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    var(--nav-card-shadow);
 }
 
 .nav-recenter-btn:hover {
   background: var(--nav-then-bg);
-  border-color: var(--nav-card-text);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
 }
 
-/* Bottom Control Dock */
+/* ==========================================================================
+   3. Thumb-Zone Bottom Cockpit Dock
+   ========================================================================== */
 .nav-bottom-dock {
-  inline-size: min(100%, 40rem);
+  inline-size: min(100%, 34rem);
   margin-inline: auto;
+  margin-block-end: max(0.25rem, env(safe-area-inset-bottom, 0px));
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.72rem 0.85rem;
-  border-radius: 1.05rem;
+  gap: 0.62rem;
+  padding: 0.78rem 0.88rem 0.82rem;
+  border-radius: 24px;
   border: 1px solid var(--border-color);
-  background: var(--bg-elevated);
+  background: var(--bg-glass-strong);
   color: var(--text-primary);
-  backdrop-filter: blur(14px);
-  box-shadow: var(--nav-dock-shadow);
+  -webkit-backdrop-filter: saturate(180%) blur(28px);
+  backdrop-filter: saturate(180%) blur(28px);
+  box-shadow:
+    inset 0 1px 0 var(--specular-line),
+    var(--nav-dock-shadow);
 }
 
 /* Native <progress> Styling (Modern Web Guidance — separate WebKit/Firefox rules) */
@@ -577,8 +844,8 @@ progress.nav-progress {
   overflow: clip;
   display: block;
   inline-size: 100%;
-  block-size: 0.42rem;
-  --nav-progress-radius: 999px;
+  block-size: 5px;
+  --nav-progress-radius: 9999px;
   border-radius: var(--nav-progress-radius);
   background: var(--nav-progress-track);
 }
@@ -590,13 +857,13 @@ progress.nav-progress::-webkit-progress-bar {
 progress.nav-progress::-webkit-progress-value {
   background: var(--brand);
   border-radius: var(--nav-progress-radius);
-  transition: inline-size 180ms ease;
+  transition: inline-size 220ms var(--ease-out, ease);
 }
 
 progress.nav-progress::-moz-progress-bar {
   background: var(--brand);
   border-radius: var(--nav-progress-radius);
-  transition: inline-size 180ms ease;
+  transition: inline-size 220ms var(--ease-out, ease);
 }
 
 @media (forced-colors: active) {
@@ -605,84 +872,133 @@ progress.nav-progress::-moz-progress-bar {
   }
 }
 
-/* Telemetry Row */
+/* 3-Column Apple-Maps-Style Telemetry Strip */
 .nav-telemetry {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
   font-variant-numeric: tabular-nums;
 }
 
-.nav-telemetry-primary,
-.nav-telemetry-secondary {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.38rem;
+.nav-telemetry-col--time {
+  justify-self: start;
+  min-inline-size: 0;
 }
 
 .nav-telemetry-time {
-  font-size: 1.08rem;
+  display: block;
+  font-size: clamp(1.22rem, 4.5cqi, 1.42rem);
   font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
-.nav-telemetry-eta,
-.nav-telemetry-dist,
-.nav-telemetry-speed {
-  font-size: 0.84rem;
-  font-weight: 650;
-  color: var(--text-secondary);
+.nav-telemetry-time.is-arrived {
+  color: var(--status-good-text);
+}
+
+.nav-telemetry-col--center {
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.08rem;
+  min-inline-size: 0;
 }
 
 .nav-telemetry-dist {
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.15;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
-.nav-telemetry-sep {
+.nav-telemetry-eta {
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.15;
   color: var(--text-secondary);
-  opacity: 0.65;
+  white-space: nowrap;
+}
+
+.nav-telemetry-col--right {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  min-inline-size: 0;
+}
+
+.nav-telemetry-speed {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.58rem;
+  border-radius: var(--r-pill, 9999px);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .nav-wakelock {
-  font-size: 0.82rem;
-  line-height: 1;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--status-warn-bg);
+  color: var(--status-warn-text);
+  flex-shrink: 0;
 }
 
-/* Action & Mode Bar */
+/* Single-Row Non-Wrapping Control Bar */
 .nav-dock-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.42rem;
+  flex-wrap: nowrap;
+  gap: 0.35rem;
 }
 
+/* iOS Segmented Control: GPS | Preview */
 .nav-mode-switch {
   display: inline-flex;
-  padding: 0.16rem;
-  border-radius: 0.65rem;
+  align-items: center;
+  padding: 2px;
+  border-radius: 13px;
   border: 1px solid var(--border-color);
   background: var(--bg-subtle);
-  gap: 0.15rem;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .nav-mode-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: 2rem;
-  padding: 0.26rem 0.62rem;
-  border-radius: 0.5rem;
+  min-block-size: 38px;
+  padding: 0 0.62rem;
+  border-radius: 10px;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
   font-size: 0.78rem;
   font-weight: 700;
+  letter-spacing: -0.005em;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    color var(--dur-fast, 150ms) ease,
+    box-shadow var(--dur-fast, 150ms) ease;
 }
 
 .nav-mode-btn:hover {
@@ -690,8 +1006,9 @@ progress.nav-progress::-moz-progress-bar {
 }
 
 .nav-mode-btn[aria-pressed='true'] {
-  background: var(--brand);
-  color: var(--brand-text);
+  background: var(--nav-segment-active);
+  color: var(--text-primary);
+  box-shadow: var(--nav-segment-shadow);
 }
 
 .nav-mode-btn:focus-visible {
@@ -703,17 +1020,19 @@ progress.nav-progress::-moz-progress-bar {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  flex-shrink: 0;
 }
 
 .nav-dock-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: 2.25rem;
-  padding: 0.3rem 0.68rem;
-  border-radius: 0.6rem;
+  gap: 0.32rem;
+  min-block-size: 42px;
+  padding: 0 0.66rem;
+  border-radius: 13px;
   border: 1px solid var(--border-color);
-  background: var(--bg-surface);
+  background: var(--bg-subtle);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.8rem;
@@ -721,26 +1040,36 @@ progress.nav-progress::-moz-progress-bar {
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    border-color var(--dur-fast, 150ms) ease,
+    color var(--dur-fast, 150ms) ease,
+    transform var(--dur-fast, 150ms) var(--ease-spring, ease);
 }
 
 .nav-dock-btn--icon {
-  min-inline-size: 2.25rem;
-  padding: 0.3rem;
+  min-inline-size: 42px;
+  padding: 0;
 }
 
 .nav-dock-btn--speed {
-  min-inline-size: 2.55rem;
+  min-inline-size: 42px;
+  padding: 0 0.5rem;
 }
 
 .nav-dock-btn:hover {
-  border-color: var(--brand);
+  border-color: var(--brand-soft-border);
   background: var(--brand-soft);
+}
+
+.nav-dock-btn:active {
+  transform: scale(0.95);
 }
 
 .nav-dock-btn[aria-pressed='true'],
 .nav-dock-btn[aria-expanded='true'] {
-  border-color: var(--brand);
+  border-color: var(--brand-soft-border);
   background: var(--brand-soft);
   color: var(--brand);
 }
@@ -752,30 +1081,60 @@ progress.nav-progress::-moz-progress-bar {
 
 .nav-steps-btn {
   margin-inline-start: auto;
+  padding-inline: 0.62rem;
 }
 
+.nav-steps-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.35rem;
+  padding: 0.08rem 0.36rem;
+  border-radius: var(--r-pill, 9999px);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.25;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.nav-steps-btn[aria-expanded='true'] .nav-steps-count {
+  background: var(--brand);
+  color: var(--brand-text);
+}
+
+/* Bold iOS Crimson "End" Pill Button */
 .nav-end-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: 2.25rem;
-  min-inline-size: 3.8rem;
-  padding: 0.32rem 0.9rem;
-  border-radius: 0.6rem;
-  border: 1px solid var(--nav-danger-bg);
+  min-block-size: 42px;
+  min-inline-size: 3.45rem;
+  padding: 0 0.95rem;
+  border-radius: var(--r-pill, 9999px);
+  border: 0;
   background: var(--nav-danger-bg);
   color: var(--nav-danger-text);
   font-family: inherit;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   font-weight: 800;
+  letter-spacing: -0.01em;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.3);
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    transform var(--dur-fast, 150ms) var(--ease-spring, ease);
 }
 
 .nav-end-btn:hover {
   background: var(--nav-danger-hover);
-  border-color: var(--nav-danger-hover);
+}
+
+.nav-end-btn:active {
+  transform: scale(0.95);
 }
 
 .nav-end-btn:focus-visible {
@@ -783,14 +1142,16 @@ progress.nav-progress::-moz-progress-bar {
   outline-offset: 2px;
 }
 
-/* Expandable Steps Drawer */
+/* ==========================================================================
+   Expandable Turn Steps Drawer (iOS Grouped List)
+   ========================================================================== */
 .nav-steps-drawer {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  padding-block-end: 0.45rem;
+  gap: 0.45rem;
+  padding-block-end: 0.55rem;
   border-block-end: 1px solid var(--border-color);
-  max-block-size: min(42dvh, 18rem);
+  max-block-size: min(44dvh, 19rem);
 }
 
 .nav-steps-drawer__header {
@@ -798,36 +1159,44 @@ progress.nav-progress::-moz-progress-bar {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  padding-inline: 0.15rem;
 }
 
 .nav-steps-drawer__title {
   margin: 0;
-  font-size: 0.78rem;
-  font-weight: 750;
+  font-size: 0.76rem;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   color: var(--text-secondary);
 }
 
 .nav-steps-drawer__close {
   display: grid;
   place-items: center;
-  min-inline-size: 1.9rem;
-  min-block-size: 1.9rem;
-  padding: 0.2rem;
-  border-radius: 0.45rem;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: 0;
+  border-radius: 50%;
   border: 1px solid var(--border-color);
-  background: var(--bg-surface);
+  background: var(--bg-subtle);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.8rem;
-  font-weight: 700;
   cursor: pointer;
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    border-color var(--dur-fast, 150ms) ease,
+    transform var(--dur-fast, 150ms) var(--ease-spring, ease);
 }
 
 .nav-steps-drawer__close:hover {
-  border-color: var(--brand);
+  border-color: var(--brand-soft-border);
   background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.nav-steps-drawer__close:active {
+  transform: scale(0.92);
 }
 
 .nav-steps-drawer__close:focus-visible {
@@ -841,9 +1210,9 @@ progress.nav-progress::-moz-progress-bar {
   padding: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: 0.5rem;
   display: flex;
   flex-direction: column;
-  gap: 0.22rem;
   scrollbar-width: thin;
 }
 
@@ -852,11 +1221,11 @@ progress.nav-progress::-moz-progress-bar {
     scrollbar-width: auto;
   }
   .nav-steps-list::-webkit-scrollbar {
-    width: 8px;
+    width: 6px;
   }
   .nav-steps-list::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
-    border-radius: 999px;
+    border-radius: 9999px;
   }
   .nav-steps-list::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
@@ -865,50 +1234,56 @@ progress.nav-progress::-moz-progress-bar {
 
 .nav-step-row {
   margin: 0;
-  padding: 0;
+  padding: 0.14rem 0;
+  border-block-end: 1px solid var(--border-color);
+}
+
+.nav-step-row:last-child {
+  border-block-end: 0;
 }
 
 .nav-step-item {
   inline-size: 100%;
   display: grid;
-  grid-template-columns: 1.65rem 1fr;
+  grid-template-columns: 1.75rem 1fr;
   align-items: center;
-  gap: 0.55rem;
-  padding: 0.42rem 0.55rem;
-  border-radius: 0.55rem;
-  border: 1px solid transparent;
+  gap: 0.6rem;
+  padding: 0.52rem 0.65rem;
+  border-radius: 12px;
+  border: 0;
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   text-align: start;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    opacity var(--dur-fast, 150ms) ease;
 }
 
 .nav-step-item:hover {
-  background: var(--brand-soft);
-  border-color: var(--brand);
+  background: var(--bg-subtle);
 }
 
 .nav-step-item:focus-visible {
   outline: 2px solid var(--brand);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .nav-step-item.is-past {
-  opacity: 0.52;
+  opacity: 0.45;
 }
 
 .nav-step-item.is-current {
   background: var(--brand-soft);
-  border-color: var(--brand);
+  box-shadow: inset 3.5px 0 0 var(--brand);
   font-weight: 700;
 }
 
 .nav-step-item__icon {
-  inline-size: 1.5rem;
-  block-size: 1.5rem;
+  inline-size: 1.65rem;
+  block-size: 1.65rem;
   display: grid;
   place-items: center;
   color: var(--brand);
@@ -916,8 +1291,8 @@ progress.nav-progress::-moz-progress-bar {
 }
 
 .nav-step-item__icon svg {
-  inline-size: 1.35rem;
-  block-size: 1.35rem;
+  inline-size: 1.4rem;
+  block-size: 1.4rem;
   display: block;
 }
 
@@ -933,39 +1308,115 @@ progress.nav-progress::-moz-progress-bar {
   min-inline-size: 0;
   overflow-wrap: break-word;
   line-height: 1.3;
+  text-wrap: pretty;
 }
 
 .nav-step-item__meta {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.34rem;
   font-size: 0.74rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-/* Container Queries for Compact Widths (down to 320px) */
+/* ==========================================================================
+   Container Queries — Crisp Single-Row Fit on 375px / 390px iPhone Screens
+   ========================================================================== */
 @container nav-hud (max-width: 440px) {
   .nav-maneuver-card {
-    gap: 0.55rem;
-    padding: 0.65rem 0.68rem;
+    gap: 0.65rem;
+    padding: 0.78rem 0.75rem;
+    border-radius: 20px;
   }
 
   .nav-maneuver-icon {
-    inline-size: 2.65rem;
-    block-size: 2.65rem;
+    inline-size: 50px;
+    block-size: 50px;
+    border-radius: 14px;
   }
 
   .nav-maneuver-icon svg {
-    inline-size: 2rem;
-    block-size: 2rem;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+  }
+
+  .nav-then-bar {
+    margin-inline: 0.6rem;
+    padding-inline: 0.75rem;
   }
 
   .nav-bottom-dock {
-    padding: 0.62rem 0.68rem;
-    gap: 0.45rem;
+    padding: 0.7rem 0.6rem 0.72rem;
+    gap: 0.52rem;
+    border-radius: 22px;
+  }
+
+  .nav-dock-actions {
+    gap: 0.25rem;
+  }
+
+  .nav-sim-controls {
+    gap: 0.22rem;
+  }
+
+  .nav-mode-btn {
+    padding-inline: 0.42rem;
+    font-size: 0.74rem;
+  }
+
+  /* Visually hide "Steps" word on compact phones (kept accessible for screen readers) */
+  .nav-steps-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .nav-steps-btn {
+    padding-inline: 0.38rem;
+    gap: 0.2rem;
+  }
+
+  .nav-steps-count {
+    min-inline-size: 1.2rem;
+    padding: 0.06rem 0.28rem;
+  }
+
+  .nav-end-btn {
+    min-inline-size: 2.85rem;
+    padding-inline: 0.62rem;
+    font-size: 0.82rem;
+  }
+}
+
+/* Ultra-narrow fallback (down to 320px — WCAG 1.4.10 reflow) */
+@container nav-hud (max-width: 345px) {
+  .nav-maneuver-card {
+    padding: 0.62rem 0.6rem;
+    gap: 0.48rem;
+  }
+
+  .nav-maneuver-icon {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  .nav-maneuver-icon svg {
+    inline-size: 1.9rem;
+    block-size: 1.9rem;
+  }
+
+  .nav-dock-actions {
+    flex-wrap: wrap;
   }
 
   .nav-steps-btn {
@@ -977,39 +1428,13 @@ progress.nav-progress::-moz-progress-bar {
   }
 }
 
-@container nav-hud (max-width: 350px) {
-  .nav-maneuver-card {
-    padding: 0.55rem 0.55rem;
-    gap: 0.42rem;
-  }
-
-  .nav-maneuver-icon {
-    inline-size: 2.3rem;
-    block-size: 2.3rem;
-  }
-
-  .nav-maneuver-icon svg {
-    inline-size: 1.75rem;
-    block-size: 1.75rem;
-  }
-
-  .nav-mode-btn {
-    padding-inline: 0.48rem;
-    font-size: 0.74rem;
-  }
-
-  .nav-dock-btn,
-  .nav-end-btn {
-    padding-inline: 0.55rem;
-    font-size: 0.76rem;
-  }
-}
-
-/* MapLibre Rider Chevron Puck Marker */
+/* ==========================================================================
+   4. MapLibre Rider Chevron Puck Marker (Signal Emerald)
+   ========================================================================== */
 .nav-rider-puck {
   position: relative;
-  inline-size: 44px;
-  block-size: 44px;
+  inline-size: 46px;
+  block-size: 46px;
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -1021,9 +1446,9 @@ progress.nav-progress::-moz-progress-bar {
   position: absolute;
   inset: -4px;
   border-radius: 50%;
-  background: rgba(15, 118, 110, 0.28);
+  background: var(--nav-puck-pulse);
   z-index: -1;
-  animation: nav-puck-pulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: nav-puck-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .nav-rider-puck.is-off-route::before {
@@ -1032,20 +1457,22 @@ progress.nav-progress::-moz-progress-bar {
 
 @keyframes nav-puck-pulse {
   0% {
-    transform: scale(0.82);
+    transform: scale(0.84);
     opacity: 0.85;
   }
   70% {
-    transform: scale(1.45);
+    transform: scale(1.48);
     opacity: 0;
   }
   100% {
-    transform: scale(1.45);
+    transform: scale(1.48);
     opacity: 0;
   }
 }
 
-/* 44x44px Handlebar Touch Targets on Coarse Pointer Devices */
+/* ==========================================================================
+   44x44px Handlebar Touch Targets on Coarse Pointer Devices
+   ========================================================================== */
 @media (pointer: coarse) {
   .nav-step-btn,
   .nav-side-btn,
@@ -1061,7 +1488,31 @@ progress.nav-progress::-moz-progress-bar {
   }
 }
 
-/* Reduced Motion Preferences */
+/* ==========================================================================
+   Forced Colors (Windows High Contrast) & Reduced Motion Preferences
+   ========================================================================== */
+@media (forced-colors: active) {
+  .nav-maneuver-card,
+  .nav-then-bar,
+  .nav-alert-pill,
+  .nav-offroute-banner,
+  .nav-gps-banner,
+  .nav-side-btn,
+  .nav-bottom-dock,
+  .nav-mode-switch,
+  .nav-dock-btn,
+  .nav-end-btn {
+    border: 1px solid CanvasText;
+  }
+
+  .nav-mode-btn[aria-pressed='true'],
+  .nav-side-btn[aria-pressed='true'],
+  .nav-step-item.is-current {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nav-rider-puck::before {
     animation: none;
@@ -1069,6 +1520,7 @@ progress.nav-progress::-moz-progress-bar {
     opacity: 0.45;
   }
 
+  .btn--nav,
   .nav-maneuver-card,
   .nav-step-btn,
   .nav-alert-action-btn,
@@ -1076,6 +1528,7 @@ progress.nav-progress::-moz-progress-bar {
   .nav-mode-btn,
   .nav-dock-btn,
   .nav-end-btn,
+  .nav-steps-drawer__close,
   .nav-step-item {
     transition: none !important;
   }

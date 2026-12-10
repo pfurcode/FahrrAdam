@@ -9,6 +9,7 @@ import type {
   TurnManeuver,
 } from '../types';
 import { escapeHtml, formatDistance, formatDuration } from '../utils/html';
+import { iconSvg } from './icons';
 
 export interface NavigationHudCallbacks {
   onExit: () => void;
@@ -206,6 +207,7 @@ interface HudDom {
   btnSimPlay: HTMLButtonElement;
   btnSimSpeed: HTMLButtonElement;
   btnSteps: HTMLButtonElement;
+  stepsCount: HTMLSpanElement;
   btnEnd: HTMLButtonElement;
 }
 
@@ -216,6 +218,9 @@ export class NavigationHud {
   private stepsOpen = false;
   private lastManeuverKey = '';
   private lastThenKey = '';
+  private lastCameraHeadingUp: boolean | null = null;
+  private lastVoiceEnabled: boolean | null = null;
+  private lastSimPlaying: boolean | null = null;
   private lastCuesRef: TurnInstruction[] | null = null;
   private lastActiveCueIndex = -1;
   private stepItemEls: Array<{ li: HTMLLIElement; btn: HTMLButtonElement }> = [];
@@ -259,9 +264,9 @@ export class NavigationHud {
       dom.distanceUnit.textContent = dist.unit;
       dom.maneuverText.textContent = snap.currentCue.text;
 
-      // Current surface badge
+      // Current surface quality pill
       dom.surfaceBadge.className = `nav-surface-badge nav-surface-badge--${snap.currentSurface}`;
-      dom.surfaceBadgeDot.className = `nav-surface-dot surface-bar-seg--${snap.currentSurface}`;
+      dom.surfaceBadgeDot.className = `nav-surface-dot nav-surface-dot--${snap.currentSurface} surface-bar-seg--${snap.currentSurface}`;
       dom.surfaceBadgeText.textContent =
         SURFACE_BADGE_LABELS[snap.currentSurface] ?? 'Untagged';
 
@@ -269,7 +274,7 @@ export class NavigationHud {
       dom.btnStepPrev.disabled = snap.currentCueIndex <= 0;
       dom.btnStepNext.disabled = snap.currentCueIndex >= snap.cues.length - 1;
 
-      // Secondary "Then" bar
+      // Seamless attached "Then" shelf
       if (snap.followingCue && !snap.arrived) {
         dom.thenBar.hidden = false;
         const thenKey = `${snap.followingCue.maneuver}:${snap.followingCue.exitNumber ?? ''}`;
@@ -296,7 +301,7 @@ export class NavigationHud {
         dom.thenBar.hidden = true;
       }
 
-      // Smoothness & signal alert strip
+      // High-visibility hazard & signal pills
       const hasSurfaceAlert = snap.upcomingSurfaceAlert !== null;
       const hasSignalAlert = snap.upcomingTrafficLightMeters !== null;
       dom.alertStrip.hidden = !hasSurfaceAlert && !hasSignalAlert;
@@ -320,7 +325,7 @@ export class NavigationHud {
       // Off-route banner (role="alert")
       if (snap.offRoute) {
         dom.offRouteBanner.hidden = false;
-        dom.offRouteText.textContent = `Off route (${formatDistance(snap.crossTrackErrorMeters)})`;
+        dom.offRouteText.textContent = `Off route · ${formatDistance(snap.crossTrackErrorMeters)}`;
         dom.btnRecalc.disabled = state.recalculating;
         dom.btnRecalc.textContent = state.recalculating
           ? 'Recalculating…'
@@ -329,25 +334,30 @@ export class NavigationHud {
         dom.offRouteBanner.hidden = true;
       }
 
-      // Progress bar & telemetry
+      // Progress bar & 3-column cockpit telemetry
       const pct = Math.max(0, Math.min(100, snap.progressFraction * 100));
       dom.progress.value = Math.round(pct * 10) / 10;
 
+      dom.telemetryTime.classList.toggle('is-arrived', snap.arrived);
       dom.telemetryTime.textContent = snap.arrived
         ? 'Arrived'
         : formatDuration(snap.remainingDurationSeconds);
-      dom.telemetryEta.textContent = `ETA ${formatEtaClock(snap.etaTimestampMs)}`;
       dom.telemetryDist.textContent = formatDistance(snap.remainingDistanceMeters);
+      dom.telemetryEta.textContent = `ETA ${formatEtaClock(snap.etaTimestampMs)}`;
 
-      if (snap.speedKmh !== null && Number.isFinite(snap.speedKmh) && snap.speedKmh >= 1) {
+      if (
+        snap.speedKmh !== null &&
+        Number.isFinite(snap.speedKmh) &&
+        snap.speedKmh >= 1
+      ) {
         dom.telemetrySpeed.textContent = `${Math.round(snap.speedKmh)} km/h`;
       } else {
         dom.telemetrySpeed.textContent =
           state.sourceMode === 'simulate' ? 'Preview' : 'GPS';
       }
 
-      // Steps drawer list (rebuild DOM only when cues reference changes)
-      dom.btnSteps.textContent = `Steps (${snap.cues.length})`;
+      // Steps drawer list & compact badge count
+      dom.stepsCount.textContent = String(snap.cues.length);
       this.syncStepsList(snap.cues, snap.currentCueIndex);
     }
 
@@ -368,38 +378,54 @@ export class NavigationHud {
       dom.gpsBanner.removeAttribute('role');
     }
 
-    // Floating side controls
+    // Right-edge frosted glass controls
     dom.btnRecenter.hidden = state.followCamera;
 
     const isHeadingUp = state.cameraMode === 'heading-up';
     dom.btnCamera.setAttribute('aria-pressed', String(isHeadingUp));
-    dom.btnCameraIcon.textContent = isHeadingUp ? '🧭' : '⬆';
-    dom.btnCameraLabel.textContent = isHeadingUp ? '3D' : 'North';
-    dom.btnCamera.setAttribute(
-      'aria-label',
-      isHeadingUp ? '3D heading-up map' : 'North-up map',
-    );
+    if (this.lastCameraHeadingUp !== isHeadingUp) {
+      this.lastCameraHeadingUp = isHeadingUp;
+      dom.btnCameraIcon.innerHTML = iconSvg(isHeadingUp ? 'compass' : 'north', 18);
+      dom.btnCameraLabel.textContent = isHeadingUp ? '3D' : 'N';
+      dom.btnCamera.setAttribute(
+        'aria-label',
+        isHeadingUp ? '3D heading-up map' : 'North-up map',
+      );
+    }
 
     dom.btnVoice.hidden = !state.voiceSupported;
     dom.btnVoice.setAttribute('aria-pressed', String(state.voiceEnabled));
-    dom.btnVoiceIcon.textContent = state.voiceEnabled ? '🔊' : '🔇';
+    if (this.lastVoiceEnabled !== state.voiceEnabled) {
+      this.lastVoiceEnabled = state.voiceEnabled;
+      dom.btnVoiceIcon.innerHTML = iconSvg(
+        state.voiceEnabled ? 'volume-on' : 'volume-off',
+        20,
+      );
+      dom.btnVoice.setAttribute(
+        'aria-label',
+        state.voiceEnabled ? 'Mute voice guidance' : 'Enable voice guidance',
+      );
+    }
 
     // Wake lock indicator
     dom.wakelock.hidden = !state.wakeLockActive;
 
-    // Source mode switcher
+    // Source mode segmented control
     const isSim = state.sourceMode === 'simulate';
     dom.btnModeGps.setAttribute('aria-pressed', String(!isSim));
     dom.btnModeSim.setAttribute('aria-pressed', String(isSim));
 
-    // Simulation mini-controls
+    // Preview playback mini-controls
     dom.simControls.hidden = !isSim;
     dom.btnSimPlay.setAttribute('aria-pressed', String(state.simPlaying));
-    dom.btnSimPlay.textContent = state.simPlaying ? '⏸' : '▶';
-    dom.btnSimPlay.setAttribute(
-      'aria-label',
-      state.simPlaying ? 'Pause ride preview' : 'Play ride preview',
-    );
+    if (this.lastSimPlaying !== state.simPlaying) {
+      this.lastSimPlaying = state.simPlaying;
+      dom.btnSimPlay.innerHTML = iconSvg(state.simPlaying ? 'pause' : 'play', 16);
+      dom.btnSimPlay.setAttribute(
+        'aria-label',
+        state.simPlaying ? 'Pause ride preview' : 'Play ride preview',
+      );
+    }
     dom.btnSimSpeed.textContent = `${state.simSpeed}×`;
     dom.btnSimSpeed.setAttribute(
       'aria-label',
@@ -452,7 +478,7 @@ export class NavigationHud {
           <span class="nav-step-item__body">
             <span class="nav-step-item__text">${escapeHtml(cue.text)}</span>
             <span class="nav-step-item__meta">
-              <span class="nav-surface-dot surface-bar-seg--${cue.surfaceCategory}" aria-hidden="true"></span>
+              <span class="nav-surface-dot nav-surface-dot--${cue.surfaceCategory} surface-bar-seg--${cue.surfaceCategory}" aria-hidden="true"></span>
               <span>${escapeHtml(formatDistance(cue.distanceFromStartMeters))}</span>
             </span>
           </span>
@@ -495,55 +521,63 @@ export class NavigationHud {
 
     root.innerHTML = `
       <div class="nav-top-stack">
-        <div class="nav-maneuver-card" data-ref="maneuver-card">
-          <div class="nav-maneuver-icon" data-ref="maneuver-icon"></div>
-          <div class="nav-maneuver-main">
-            <div class="nav-maneuver-meta">
-              <div class="nav-distance">
-                <span class="nav-distance-val" data-ref="distance-val">0</span>
-                <span class="nav-distance-unit" data-ref="distance-unit">m</span>
+        <div class="nav-banner-group">
+          <div class="nav-maneuver-card" data-ref="maneuver-card">
+            <div class="nav-maneuver-icon" data-ref="maneuver-icon"></div>
+            <div class="nav-maneuver-main">
+              <div class="nav-maneuver-meta">
+                <div class="nav-distance">
+                  <span class="nav-distance-val" data-ref="distance-val">0</span>
+                  <span class="nav-distance-unit" data-ref="distance-unit">m</span>
+                </div>
+                <span class="nav-surface-badge nav-surface-badge--smooth" data-ref="surface-badge">
+                  <span class="nav-surface-dot nav-surface-dot--smooth surface-bar-seg--smooth" data-ref="surface-badge-dot" aria-hidden="true"></span>
+                  <span data-ref="surface-badge-text">Smooth</span>
+                </span>
               </div>
-              <span class="nav-surface-badge nav-surface-badge--smooth" data-ref="surface-badge">
-                <span class="nav-surface-dot surface-bar-seg--smooth" data-ref="surface-badge-dot" aria-hidden="true"></span>
-                <span data-ref="surface-badge-text">Smooth</span>
-              </span>
+              <h2 class="nav-maneuver-text" data-ref="maneuver-text">Head straight</h2>
             </div>
-            <h2 class="nav-maneuver-text" data-ref="maneuver-text">Head straight</h2>
+            <div class="nav-step-controls" role="group" aria-label="Preview turn steps">
+              <button type="button" class="nav-step-btn" data-ref="btn-step-prev" aria-label="Previous turn instruction" title="Previous turn">
+                ${iconSvg('chevron-left', 16)}
+              </button>
+              <button type="button" class="nav-step-btn" data-ref="btn-step-next" aria-label="Next turn instruction" title="Next turn">
+                ${iconSvg('chevron-right', 16)}
+              </button>
+            </div>
           </div>
-          <div class="nav-step-controls" role="group" aria-label="Preview turn steps">
-            <button type="button" class="nav-step-btn" data-ref="btn-step-prev" aria-label="Previous turn instruction" title="Previous turn">
-              <span aria-hidden="true">◀</span>
-            </button>
-            <button type="button" class="nav-step-btn" data-ref="btn-step-next" aria-label="Next turn instruction" title="Next turn">
-              <span aria-hidden="true">▶</span>
-            </button>
-          </div>
-        </div>
 
-        <div class="nav-then-bar" data-ref="then-bar" hidden>
-          <span class="nav-then-icon" data-ref="then-icon"></span>
-          <span class="nav-then-text" data-ref="then-text"></span>
-          <span class="nav-then-dist" data-ref="then-dist"></span>
+          <div class="nav-then-bar" data-ref="then-bar" hidden>
+            <span class="nav-then-icon" data-ref="then-icon"></span>
+            <span class="nav-then-text" data-ref="then-text"></span>
+            <span class="nav-then-dist" data-ref="then-dist"></span>
+          </div>
         </div>
 
         <div class="nav-alert-strip" data-ref="alert-strip" hidden>
           <div class="nav-alert-pill nav-alert-pill--warn" data-ref="surface-alert-pill" hidden>
-            <span aria-hidden="true">⚠️</span>
+            <span class="nav-alert-icon-wrap" aria-hidden="true">${iconSvg('alert', 15, 'nav-alert-icon')}</span>
             <span data-ref="surface-alert-text"></span>
           </div>
           <div class="nav-alert-pill nav-alert-pill--signal" data-ref="signal-alert-pill" hidden>
-            <span aria-hidden="true">🚦</span>
+            <span class="nav-alert-icon-wrap" aria-hidden="true">${iconSvg('traffic-light', 15, 'nav-alert-icon')}</span>
             <span data-ref="signal-alert-text"></span>
           </div>
         </div>
 
         <div class="nav-offroute-banner" data-ref="offroute-banner" role="alert" hidden>
-          <span class="nav-offroute-text" data-ref="offroute-text">Off route</span>
+          <span class="nav-banner-lead">
+            ${iconSvg('alert', 16, 'nav-banner-icon')}
+            <span class="nav-offroute-text" data-ref="offroute-text">Off route</span>
+          </span>
           <button type="button" class="nav-alert-action-btn" data-ref="btn-recalc">Recalculate</button>
         </div>
 
         <div class="nav-gps-banner" data-ref="gps-banner" hidden>
-          <span class="nav-gps-text" data-ref="gps-text">Locating GPS signal…</span>
+          <span class="nav-banner-lead">
+            ${iconSvg('locate', 15, 'nav-banner-icon')}
+            <span class="nav-gps-text" data-ref="gps-text">Locating GPS signal…</span>
+          </span>
           <button type="button" class="nav-alert-action-btn" data-ref="btn-gps-fallback" hidden>Try Ride Preview</button>
         </div>
       </div>
@@ -551,15 +585,15 @@ export class NavigationHud {
       <div class="nav-middle-band">
         <div class="nav-side-controls" role="group" aria-label="Map navigation controls">
           <button type="button" class="nav-side-btn nav-recenter-btn" data-ref="btn-recenter" hidden>
-            <span aria-hidden="true">◎</span>
+            ${iconSvg('recenter', 18)}
             <span>Re-center</span>
           </button>
-          <button type="button" class="nav-side-btn" data-ref="btn-camera" aria-pressed="true" aria-label="3D heading-up map">
-            <span data-ref="btn-camera-icon" aria-hidden="true">🧭</span>
-            <span data-ref="btn-camera-label">3D</span>
+          <button type="button" class="nav-side-btn nav-side-btn--circle nav-side-btn--camera" data-ref="btn-camera" aria-pressed="true" aria-label="3D heading-up map">
+            <span class="nav-side-btn__icon" data-ref="btn-camera-icon" aria-hidden="true">${iconSvg('compass', 18)}</span>
+            <span class="nav-side-btn__sublabel" data-ref="btn-camera-label">3D</span>
           </button>
-          <button type="button" class="nav-side-btn nav-side-btn--icon" data-ref="btn-voice" aria-pressed="true" aria-label="Voice guidance">
-            <span data-ref="btn-voice-icon" aria-hidden="true">🔊</span>
+          <button type="button" class="nav-side-btn nav-side-btn--circle" data-ref="btn-voice" aria-pressed="true" aria-label="Mute voice guidance">
+            <span class="nav-side-btn__icon" data-ref="btn-voice-icon" aria-hidden="true">${iconSvg('volume-on', 20)}</span>
           </button>
         </div>
       </div>
@@ -569,7 +603,7 @@ export class NavigationHud {
           <div class="nav-steps-drawer__header">
             <h3 class="nav-steps-drawer__title">Turn-by-turn steps</h3>
             <button type="button" class="nav-steps-drawer__close" data-ref="btn-steps-close" aria-label="Close steps list">
-              <span aria-hidden="true">✕</span>
+              ${iconSvg('close', 16)}
             </button>
           </div>
           <ol class="nav-steps-list" data-ref="steps-list" role="list"></ol>
@@ -578,31 +612,35 @@ export class NavigationHud {
         <progress class="nav-progress" data-ref="progress" max="100" value="0" aria-label="Ride progress"></progress>
 
         <div class="nav-telemetry">
-          <div class="nav-telemetry-primary">
+          <div class="nav-telemetry-col nav-telemetry-col--time">
             <span class="nav-telemetry-time" data-ref="telemetry-time">0 min</span>
-            <span class="nav-telemetry-sep" aria-hidden="true">·</span>
+          </div>
+          <div class="nav-telemetry-col nav-telemetry-col--center">
+            <span class="nav-telemetry-dist" data-ref="telemetry-dist">0 m</span>
             <span class="nav-telemetry-eta" data-ref="telemetry-eta">ETA --:--</span>
           </div>
-          <div class="nav-telemetry-secondary">
-            <span class="nav-telemetry-dist" data-ref="telemetry-dist">0 m</span>
-            <span class="nav-telemetry-sep" aria-hidden="true">·</span>
+          <div class="nav-telemetry-col nav-telemetry-col--right">
             <span class="nav-telemetry-speed" data-ref="telemetry-speed">GPS</span>
-            <span class="nav-wakelock" data-ref="wakelock" title="Screen wake lock active" aria-label="Screen wake lock active" hidden>☀️</span>
+            <span class="nav-wakelock" data-ref="wakelock" title="Screen wake lock active" aria-label="Screen wake lock active" hidden>${iconSvg('sun', 14)}</span>
           </div>
         </div>
 
         <div class="nav-dock-actions">
           <div class="nav-mode-switch" role="group" aria-label="Position source">
-            <button type="button" class="nav-mode-btn" data-ref="btn-mode-gps" aria-pressed="true">Live GPS</button>
+            <button type="button" class="nav-mode-btn" data-ref="btn-mode-gps" aria-pressed="true">GPS</button>
             <button type="button" class="nav-mode-btn" data-ref="btn-mode-sim" aria-pressed="false">Preview</button>
           </div>
 
           <div class="nav-sim-controls" data-ref="sim-controls" role="group" aria-label="Ride preview playback" hidden>
-            <button type="button" class="nav-dock-btn nav-dock-btn--icon" data-ref="btn-sim-play" aria-pressed="false" aria-label="Play ride preview">▶</button>
+            <button type="button" class="nav-dock-btn nav-dock-btn--icon" data-ref="btn-sim-play" aria-pressed="false" aria-label="Play ride preview">${iconSvg('play', 16)}</button>
             <button type="button" class="nav-dock-btn nav-dock-btn--speed" data-ref="btn-sim-speed" aria-label="Preview speed 1×">1×</button>
           </div>
 
-          <button type="button" class="nav-dock-btn nav-steps-btn" data-ref="btn-steps" aria-expanded="false" aria-controls="nav-steps-drawer">Steps (0)</button>
+          <button type="button" class="nav-dock-btn nav-steps-btn" data-ref="btn-steps" aria-expanded="false" aria-controls="nav-steps-drawer">
+            ${iconSvg('list', 16)}
+            <span class="nav-steps-label">Steps</span>
+            <span class="nav-steps-count" data-ref="steps-count">0</span>
+          </button>
 
           <button type="button" class="nav-end-btn" data-ref="btn-end" aria-label="End navigation">End</button>
         </div>
@@ -660,6 +698,7 @@ export class NavigationHud {
       btnSimPlay: q('btn-sim-play'),
       btnSimSpeed: q('btn-sim-speed'),
       btnSteps: q('btn-steps'),
+      stepsCount: q('steps-count'),
       btnEnd: q('btn-end'),
     };
 
