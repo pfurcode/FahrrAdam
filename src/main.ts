@@ -108,7 +108,7 @@ function renderShell(): void {
 
         <header class="sidebar-header">
           <div class="brand-group">
-            <img class="brand-logo" src="/icon.svg" alt="" width="34" height="34" />
+            <img class="brand-logo" src="${import.meta.env.BASE_URL}icon.svg" alt="" width="34" height="34" />
             <div>
               <h1 class="brand-title">FahrrAdam</h1>
               <p class="brand-subtitle">Smooth bike routing · Hamburg &amp; beyond</p>
