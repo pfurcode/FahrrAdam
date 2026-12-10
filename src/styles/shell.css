@@ -28,9 +28,7 @@ body,
   overflow-wrap: break-word;
 }
 
-h1,
-h2,
-h3 {
+:where(h1, h2, h3):not(.brand-title) {
   text-wrap: balance;
 }
 
@@ -525,14 +523,15 @@ textarea {
 }
 
 .brand-title {
+  display: block;
   margin: 0;
   font-size: 1.12rem;
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.15;
   color: var(--text-primary);
+  text-align: start;
   white-space: nowrap;
-  text-wrap: nowrap;
 }
 
 .brand-accent {

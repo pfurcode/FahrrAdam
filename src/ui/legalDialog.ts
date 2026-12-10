@@ -35,7 +35,7 @@ export class LegalDialog {
       <div class="help-dialog-inner">
         <header class="help-dialog-header">
           <div class="help-dialog-heading">
-            <img class="help-brand-icon" src="./icon.svg" alt="" width="28" height="28" />
+            <img class="help-brand-icon" src="./icon.svg?v=2" alt="" width="28" height="28" />
             <div>
               <h1 id="legal-dialog-title" class="help-dialog-title">Impressum, Datenschutz &amp; KI-Hinweis</h1>
               <p class="help-dialog-subtitle">Rechtliche Angaben (§ 5 DDG, DSGVO, EU AI Act)</p>

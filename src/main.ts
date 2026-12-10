@@ -283,7 +283,7 @@ function renderShell(): void {
 
           <header class="sidebar-header" id="sidebar-header">
             <div class="brand-group">
-              <img class="brand-logo" src="./icon.svg" alt="" width="36" height="36" />
+              <img class="brand-logo" src="./icon.svg?v=2" alt="" width="36" height="36" />
               <div class="brand-copy">
                 <h1 class="brand-title">Fahrr<span class="brand-accent">Adam</span></h1>
                 <p class="brand-subtitle" id="brand-subtitle">Smooth cycling · Hamburg</p>
@@ -657,7 +657,7 @@ function renderShell(): void {
         <div id="map"></div>
 
         <div class="map-brand-pill" id="map-brand-pill">
-          <img class="map-brand-logo" src="./icon.svg" alt="" width="24" height="24" />
+          <img class="map-brand-logo" src="./icon.svg?v=2" alt="" width="24" height="24" />
           <span class="map-brand-name">Fahrr<span class="brand-accent">Adam</span></span>
           <button
             type="button"

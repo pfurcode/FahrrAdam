@@ -20,7 +20,7 @@ export class HelpDialog {
       <div class="help-dialog-inner">
         <header class="help-dialog-header">
           <div class="help-dialog-heading">
-            <img class="help-brand-icon" src="./icon.svg" alt="" width="28" height="28" />
+            <img class="help-brand-icon" src="./icon.svg?v=2" alt="" width="28" height="28" />
             <div>
               <h1 id="help-dialog-title" class="help-dialog-title">About Fahrr<span class="brand-accent">Adam</span></h1>
               <p class="help-dialog-subtitle">Bike &amp; walk routing, nearby signals &amp; shortcuts</p>
