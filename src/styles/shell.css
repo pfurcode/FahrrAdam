@@ -341,11 +341,11 @@ textarea {
   display: none;
 }
 
-/* Desktop: sleek horizontal frosted toolbar tucked cleanly beside MapLibre zoom controls */
+/* Desktop & Landscape Phone: sleek horizontal frosted toolbar tucked cleanly beside MapLibre zoom controls */
 @media (min-width: 860px) {
   .map-floating-top {
-    top: 12px;
-    inset-inline-end: 56px;
+    top: max(12px, var(--sat));
+    inset-inline-end: calc(max(12px, var(--sar)) + 44px);
     flex-direction: row;
     align-items: center;
     padding: 3px;
@@ -848,6 +848,30 @@ textarea {
 
   .sidebar-scroll {
     padding: 0.95rem 1.05rem 1.25rem;
+  }
+}
+
+/* Compact vertical chrome for landscape phones (e.g. iPhone 14 Plus 926×428) */
+@media (min-width: 860px) and (max-height: 520px) {
+  .sidebar-header {
+    padding: 0.48rem 0 0.32rem;
+  }
+
+  .brand-subtitle {
+    display: none;
+  }
+
+  .sheet-chrome {
+    padding-bottom: 0.45rem;
+  }
+
+  .sheet-peek-bar {
+    min-block-size: 2.55rem;
+    padding: 0.05rem 0 0.32rem;
+  }
+
+  .sidebar-scroll {
+    padding: 0.65rem 0.9rem 1rem;
   }
 }
 
@@ -1903,8 +1927,23 @@ input[type="checkbox"][switch]:focus-visible {
   border-top: 0.5px solid var(--border-color) !important;
 }
 
+.maplibregl-ctrl-attrib,
+.maplibregl-ctrl-scale {
+  background: var(--bg-glass-strong) !important;
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
+  color: var(--text-secondary) !important;
+  border-color: var(--border-color) !important;
+  border-radius: 10px !important;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: var(--text-secondary) !important;
+}
+
 @media (prefers-color-scheme: dark) {
-  .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  .maplibregl-ctrl-group button .maplibregl-ctrl-icon,
+  .maplibregl-ctrl-attrib-button {
     filter: invert(1) brightness(1.1);
   }
 }
@@ -1928,20 +1967,20 @@ input[type="checkbox"][switch]:focus-visible {
   }
 }
 
-/* On desktop, shift bottom-left attribution clear of the floating 396px glass sidebar */
+/* On desktop & landscape iPhone, keep controls clear of safe-area notch and floating sidebar */
 @media (min-width: 860px) {
   .maplibregl-ctrl-top-right {
-    top: 12px !important;
-    right: 12px !important;
+    top: max(12px, var(--sat)) !important;
+    right: max(12px, var(--sar)) !important;
   }
 
   .maplibregl-ctrl-bottom-left {
-    left: 420px !important;
-    bottom: 10px !important;
+    left: calc(max(12px, var(--sal)) + clamp(320px, 38vw, 396px) + 12px) !important;
+    bottom: max(10px, var(--sab)) !important;
   }
 
   .app-shell.is-navigating .maplibregl-ctrl-bottom-left {
-    left: 12px !important;
+    left: max(12px, var(--sal)) !important;
   }
 }
 
