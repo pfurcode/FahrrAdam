@@ -1,0 +1,178 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_PREFS } from '../routing/profileBuilder';
+import type { RoutingPrefs, Waypoint } from '../types';
+import {
+  deleteFavoriteRoute,
+  isRouteFavorited,
+  loadFavoriteRoutes,
+  loadRecentRoutes,
+  loadSavedPrefs,
+  recordRecentRoute,
+  savePrefs,
+  toggleFavoriteRoute,
+} from './routeStorage';
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
+
+function createThrowingStorage(): Storage {
+  const boom = () => {
+    throw new Error('QuotaExceededError');
+  };
+  return {
+    length: 0,
+    clear: boom,
+    getItem: boom,
+    key: () => null,
+    removeItem: boom,
+    setItem: boom,
+  };
+}
+
+function stubStorage(storage: Storage): void {
+  vi.stubGlobal('localStorage', storage);
+  vi.stubGlobal('window', { localStorage: storage });
+}
+
+function makeWaypoints(idx: number): Waypoint[] {
+  return [
+    {
+      id: `wp-a-${idx}`,
+      lng: 9.95 + idx * 0.005,
+      lat: 53.55 + idx * 0.005,
+      label: `Start ${idx}`,
+    },
+    {
+      id: `wp-b-${idx}`,
+      lng: 9.99 + idx * 0.005,
+      lat: 53.56 + idx * 0.005,
+      label: `End ${idx}`,
+    },
+  ];
+}
+
+describe('routeStorage', () => {
+  let memoryStorage: Storage;
+
+  beforeEach(() => {
+    memoryStorage = createMemoryStorage();
+    stubStorage(memoryStorage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('survives corrupted JSON and malformed entries in localStorage without throwing', () => {
+    memoryStorage.setItem('fahrradam:recent:v1', '{not valid json');
+    memoryStorage.setItem('fahrradam:favorites:v1', '[{"broken": true}, null, 42]');
+    memoryStorage.setItem('fahrradam:prefs:v1', 'not-json');
+
+    expect(loadRecentRoutes()).toEqual([]);
+    expect(loadFavoriteRoutes()).toEqual([]);
+    expect(loadSavedPrefs()).toBeNull();
+  });
+
+  it('survives throwing localStorage (private browsing / quota exceeded)', () => {
+    stubStorage(createThrowingStorage());
+
+    const wps = makeWaypoints(1);
+    expect(() => loadRecentRoutes()).not.toThrow();
+    expect(() => recordRecentRoute(wps, DEFAULT_PREFS)).not.toThrow();
+    expect(() => loadFavoriteRoutes()).not.toThrow();
+    expect(() => toggleFavoriteRoute(wps, DEFAULT_PREFS)).not.toThrow();
+    expect(() => isRouteFavorited(wps)).not.toThrow();
+    expect(() => deleteFavoriteRoute('missing-id')).not.toThrow();
+    expect(() => savePrefs(DEFAULT_PREFS)).not.toThrow();
+    expect(() => loadSavedPrefs()).not.toThrow();
+  });
+
+  it('deduplicates and caps recent routes', () => {
+    const wp0 = makeWaypoints(0);
+    recordRecentRoute(wp0, DEFAULT_PREFS, { distanceMeters: 2500, smoothnessScore: 84 });
+    recordRecentRoute(wp0, DEFAULT_PREFS, { distanceMeters: 2500, smoothnessScore: 84 });
+
+    expect(loadRecentRoutes()).toHaveLength(1);
+
+    for (let i = 1; i <= 15; i++) {
+      recordRecentRoute(makeWaypoints(i), DEFAULT_PREFS, {
+        distanceMeters: 1000 + i * 100,
+        smoothnessScore: 80,
+      });
+    }
+
+    const recents = loadRecentRoutes();
+    expect(recents).toHaveLength(6);
+    expect(recents[0].waypoints[0].label).toBe('Start 15');
+  });
+
+  it('toggles, checks, caps, and deletes favorite routes cleanly', () => {
+    const wps = makeWaypoints(1);
+    expect(isRouteFavorited(wps)).toBe(false);
+
+    const addedRes = toggleFavoriteRoute(wps, DEFAULT_PREFS, {
+      distanceMeters: 3100,
+      smoothnessScore: 91,
+    });
+    expect(addedRes.favorited).toBe(true);
+    expect(isRouteFavorited(wps)).toBe(true);
+    expect(loadFavoriteRoutes()).toHaveLength(1);
+
+    // Toggle off
+    const removedRes = toggleFavoriteRoute(wps, DEFAULT_PREFS);
+    expect(removedRes.favorited).toBe(false);
+    expect(isRouteFavorited(wps)).toBe(false);
+    expect(loadFavoriteRoutes()).toHaveLength(0);
+
+    // Add again and delete by id
+    const reAdded = toggleFavoriteRoute(wps, DEFAULT_PREFS, {
+      distanceMeters: 3100,
+      smoothnessScore: 91,
+    });
+    expect(reAdded.favorites).toHaveLength(1);
+    deleteFavoriteRoute(reAdded.favorites[0].id);
+    expect(loadFavoriteRoutes()).toHaveLength(0);
+    expect(isRouteFavorited(wps)).toBe(false);
+
+    // Cap favorites at 12
+    for (let i = 1; i <= 16; i++) {
+      toggleFavoriteRoute(makeWaypoints(i), DEFAULT_PREFS);
+    }
+    expect(loadFavoriteRoutes()).toHaveLength(12);
+  });
+
+  it('round-trips saved routing preferences', () => {
+    const custom: RoutingPrefs = {
+      cobblestoneAversion: 55,
+      trafficLightAversion: 30,
+      avoidPavingStones: false,
+      preferQuietStreets: false,
+      allowSteps: true,
+    };
+
+    savePrefs(custom);
+    const loaded = loadSavedPrefs();
+    expect(loaded).toEqual(custom);
+  });
+});
