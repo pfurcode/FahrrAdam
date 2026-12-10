@@ -2000,6 +2000,40 @@ input[type="checkbox"][switch]:focus-visible {
   outline-offset: 4px;
 }
 
+/* Pure CSS iOS switch fallback for browsers without native <input type="checkbox" switch> */
+html.no-native-switch input[type="checkbox"][switch] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  inline-size: 46px;
+  block-size: 28px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--slider-track);
+  transition: background-color var(--dur-fast) ease;
+}
+
+html.no-native-switch input[type="checkbox"][switch]::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  inset-inline-start: 2px;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22), 0 0.5px 1px rgba(0, 0, 0, 0.14);
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+html.no-native-switch input[type="checkbox"][switch]:checked {
+  background: var(--brand);
+}
+
+html.no-native-switch input[type="checkbox"][switch]:checked::after {
+  transform: translateX(18px);
+}
+
 /* --------------------------------------------------------------------------
    12. iOS Modal Help Dialog (Tailwind Preflight-Safe + Top-Layer Animation)
    -------------------------------------------------------------------------- */

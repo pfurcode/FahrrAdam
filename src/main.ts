@@ -63,9 +63,10 @@ import { decodeStateFromUrl, encodeStateToUrl } from './ui/urlState';
 import { WaypointsPanel } from './ui/waypointsPanel';
 import { escapeHtml, formatDistance, formatDuration } from './utils/html';
 
-// Conditional polyfill for <input type="checkbox" switch> per Modern Web Guidance
+// Fallback styling for <input type="checkbox" switch> on browsers without native support
+// (replaces input-switch-polyfill whose unbundled import.meta.resolve() CSS fetch 404'd on GitHub Pages)
 if (!('switch' in HTMLInputElement.prototype)) {
-  void import('input-switch-polyfill');
+  document.documentElement.classList.add('no-native-switch');
 }
 
 type PlannerTab = 'overview' | 'route' | 'ride';
