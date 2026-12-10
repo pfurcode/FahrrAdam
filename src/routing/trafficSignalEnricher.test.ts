@@ -236,7 +236,7 @@ describe('mergeProximitySignalsIntoRoute', () => {
         id: 402,
         lng: 9.992,
         lat: offsetNorthLat(53.55, 10), // near start (~132m)
-        tags: { 'crossing:signals': 'yes' },
+        tags: { highway: 'traffic_signals' },
       },
     ];
 
@@ -255,6 +255,34 @@ describe('mergeProximitySignalsIntoRoute', () => {
       'route',
       'proximity',
     ]);
+  });
+
+  it('ignores mid-block perpendicular street-crossing signals on adjacent carriageways when riding alongside', () => {
+    const route = makeMockRoute();
+    const osmSignals: OsmSignalNode[] = [
+      {
+        id: 451,
+        lng: 9.994,
+        lat: offsetNorthLat(53.55, 10), // 10m away mid-block crosswalk
+        tags: { highway: 'crossing', crossing: 'traffic_signals' },
+      },
+      {
+        id: 452,
+        lng: 9.996,
+        lat: offsetNorthLat(53.55, 12), // 12m away crossing:signals
+        tags: { 'crossing:signals': 'yes' },
+      },
+      {
+        id: 453,
+        lng: 9.997,
+        lat: offsetNorthLat(53.55, 11), // 11m away pedestrian crossing signal
+        tags: { traffic_signals: 'pedestrian_crossing' },
+      },
+    ];
+
+    const enriched = mergeProximitySignalsIntoRoute(route, osmSignals);
+    expect(enriched.trafficLightJunctions).toHaveLength(0);
+    expect(enriched.proximitySignalsAdded).toBe(0);
   });
 });
 

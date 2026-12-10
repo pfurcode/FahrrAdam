@@ -187,6 +187,52 @@ export function isTrafficSignalNode(nodeTags: Record<string, string>): boolean {
   return false;
 }
 
+const SIDEPATH_HIGHWAYS = new Set(['cycleway', 'footway', 'path']);
+const CROSSING_ONLY_TRAFFIC_SIGNALS = new Set([
+  'crossing',
+  'pedestrian_crossing',
+  'cyclist_crossing',
+]);
+
+/**
+ * Returns true when a signal node is tagged purely as a pedestrian/bike crossing
+ * (rather than a full `highway=traffic_signals` road intersection).
+ */
+export function isPureCrossingSignalNode(nodeTags: Record<string, string>): boolean {
+  if (!isTrafficSignalNode(nodeTags)) return false;
+  if (nodeTags['highway'] === 'traffic_signals') return false;
+  if (nodeTags['highway'] === 'crossing') return true;
+  if (nodeTags['crossing'] === 'traffic_signals' || nodeTags['crossing'] === 'pedestrian_signals') {
+    return true;
+  }
+  const crossingSignals = nodeTags['crossing:signals'];
+  if (crossingSignals && CROSSING_SIGNALS_VALUES.has(crossingSignals)) {
+    return true;
+  }
+  const tsVal = nodeTags['traffic_signals']?.trim();
+  if (tsVal && CROSSING_ONLY_TRAFFIC_SIGNALS.has(tsVal)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true when a way is a non-crossing parallel sidepath (`cycleway`, `footway`, `path`).
+ */
+export function isSidepathOnlyWay(wayTags: Record<string, string>): boolean {
+  const hw = wayTags['highway'];
+  if (!hw || !SIDEPATH_HIGHWAYS.has(hw)) return false;
+  if (
+    wayTags['footway'] === 'crossing' ||
+    wayTags['cycleway'] === 'crossing' ||
+    wayTags['path'] === 'crossing' ||
+    Boolean(wayTags['crossing'])
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** Haversine distance in meters between two [lng, lat] points */
 export function haversineMeters(
   lng1: number,
@@ -948,15 +994,36 @@ export function analyzeBRouterGeoJson(
       const endDistanceMeters = startDistanceMeters + segDist;
       cumulativeSegDist = endDistanceMeters;
 
-      // Always collect traffic signals even on zero-distance node-only messages
+      // Collect traffic signals, skipping pure street-crossing nodes when riding straight
+      // along a parallel non-crossing sidepath (T-junction where a crosswalk meets the sidepath).
       if (isTrafficSignalNode(nodeTags)) {
-        rawSignalNodes.push({
-          lng: msgLng,
-          lat: msgLat,
-          tags: rawNodeTags,
-          distanceFromStartMeters: endDistanceMeters,
-          source: 'route',
-        });
+        let skipParallelSidepathCrossing = false;
+        if (isPureCrossingSignalNode(nodeTags) && isSidepathOnlyWay(wayTags)) {
+          // Look ahead to the next message row with WayTags to inspect the outgoing way
+          let nextWayTags: Record<string, string> | null = null;
+          for (let j = i + 1; j < messages.length; j++) {
+            const nextRow = messages[j];
+            if (!Array.isArray(nextRow)) continue;
+            const nextRawWay = wayTagsIdx >= 0 ? (nextRow[wayTagsIdx] ?? '') : '';
+            if (nextRawWay.trim().length > 0) {
+              nextWayTags = parseTags(nextRawWay);
+              break;
+            }
+          }
+          if (nextWayTags && isSidepathOnlyWay(nextWayTags)) {
+            skipParallelSidepathCrossing = true;
+          }
+        }
+
+        if (!skipParallelSidepathCrossing) {
+          rawSignalNodes.push({
+            lng: msgLng,
+            lat: msgLat,
+            tags: rawNodeTags,
+            distanceFromStartMeters: endDistanceMeters,
+            source: 'route',
+          });
+        }
       }
 
       // Skip degenerate zero-length synthetic segments (e.g. node-only barrier/signal rows)

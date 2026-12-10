@@ -695,4 +695,92 @@ describe('analyzeBRouterGeoJson', () => {
     expect(route.smoothnessScore).toBeLessThan(100);
     expect(route.smoothnessScore).toBeGreaterThanOrEqual(0);
   });
+
+  it('skips pure highway=crossing signal nodes when continuing straight along a parallel sidepath, but keeps them when entering a crossing', () => {
+    const parallelGeoJson: BRouterGeoJson = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {
+            'track-length': '400',
+            'total-time': '80',
+            'filtered ascend': '0',
+            messages: [
+              MSG_HEADER,
+              makeMsgRow({
+                lng: 9.992,
+                lat: 53.55,
+                dist: 200,
+                wayTags: 'highway=cycleway surface=asphalt',
+                nodeTags: 'highway=crossing crossing=traffic_signals',
+                time: 40,
+              }),
+              makeMsgRow({
+                lng: 9.994,
+                lat: 53.55,
+                dist: 200,
+                wayTags: 'highway=cycleway surface=asphalt',
+                time: 80,
+              }),
+            ],
+          },
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [9.99, 53.55, 10],
+              [9.992, 53.55, 10],
+              [9.994, 53.55, 10],
+            ],
+          },
+        },
+      ],
+    };
+
+    const parallelRoute = analyzeBRouterGeoJson(
+      parallelGeoJson,
+      'smooth',
+      'Parallel Sidepath',
+      'custom_p',
+    );
+    expect(parallelRoute.trafficLightJunctions).toHaveLength(0);
+
+    const crossingGeoJson: BRouterGeoJson = {
+      ...parallelGeoJson,
+      features: [
+        {
+          ...parallelGeoJson.features[0],
+          properties: {
+            ...parallelGeoJson.features[0].properties,
+            messages: [
+              MSG_HEADER,
+              makeMsgRow({
+                lng: 9.992,
+                lat: 53.55,
+                dist: 200,
+                wayTags: 'highway=cycleway surface=asphalt',
+                nodeTags: 'highway=crossing crossing=traffic_signals',
+                time: 40,
+              }),
+              makeMsgRow({
+                lng: 9.994,
+                lat: 53.55,
+                dist: 200,
+                wayTags: 'highway=footway footway=crossing surface=asphalt',
+                time: 80,
+              }),
+            ],
+          },
+        },
+      ],
+    };
+
+    const crossingRoute = analyzeBRouterGeoJson(
+      crossingGeoJson,
+      'smooth',
+      'Actual Crossing',
+      'custom_c',
+    );
+    expect(crossingRoute.trafficLightJunctions).toHaveLength(1);
+  });
 });

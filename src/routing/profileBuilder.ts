@@ -335,8 +335,8 @@ assign classifiermask add          isbadoneway
                       add multiply islinktype     8
                           multiply isgoodforcars 16
 
-# Ensure smoothness, cycleway:surface, and crossing=traffic_signals appear in GeoJSON messages
-assign dummyUsage = or smoothness= or cycleway:surface= crossing=traffic_signals
+# Ensure smoothness, cycleway:surface, footway=crossing, and crossing=traffic_signals appear in GeoJSON messages
+assign dummyUsage = or smoothness= or cycleway:surface= or footway=crossing crossing=traffic_signals
 
 ---context:node
 
@@ -566,8 +566,8 @@ assign classifiermask add multiply isroundabout   4
                       add multiply islinktype     8
                           multiply isgoodforcars 16
 
-# Ensure smoothness, surface, and crossing=traffic_signals appear in GeoJSON messages
-assign dummyUsage = or smoothness= or surface= crossing=traffic_signals
+# Ensure smoothness, surface, footway=crossing, and crossing=traffic_signals appear in GeoJSON messages
+assign dummyUsage = or smoothness= or surface= or footway=crossing crossing=traffic_signals
 
 ---context:node
 

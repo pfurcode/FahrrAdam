@@ -217,6 +217,36 @@ function roundBBoxToGrid(bbox: BBox, gridDeg = CACHE_GRID_DEG): BBox {
   };
 }
 
+const CROSSING_ONLY_SIGNAL_VALUES = new Set([
+  'crossing',
+  'pedestrian_crossing',
+  'cyclist_crossing',
+]);
+
+/**
+ * Returns true if an OSM signal node represents a full road-intersection traffic light
+ * suitable for proximity enrichment alongside parallel cycleways/sidewalks.
+ * Excludes pure mid-block crosswalks (`highway=crossing`, `crossing:signals`,
+ * `traffic_signals=crossing`) because riders continuing straight along a parallel sidepath
+ * do not stop for perpendicular street-crossing signals.
+ */
+export function isIntersectionProximitySignal(tags: Record<string, string>): boolean {
+  if (!isTrafficSignalNode(tags)) return false;
+  if (tags['highway'] === 'traffic_signals') return true;
+  if (tags['highway'] === 'crossing') return false;
+
+  const tsVal = tags['traffic_signals']?.trim();
+  if (tsVal && tsVal !== 'no') {
+    return !CROSSING_ONLY_SIGNAL_VALUES.has(tsVal);
+  }
+
+  if (tags['bicycle_signals'] === 'yes') {
+    return true;
+  }
+
+  return false;
+}
+
 function buildOverpassQuery(bbox: BBox): string {
   const s = bbox.south.toFixed(5);
   const w = bbox.west.toFixed(5);
@@ -227,9 +257,6 @@ function buildOverpassQuery(bbox: BBox): string {
     '(',
     `  node["highway"="traffic_signals"](${s},${w},${n},${e});`,
     `  node["traffic_signals"]["traffic_signals"!="no"](${s},${w},${n},${e});`,
-    `  node["crossing"="traffic_signals"](${s},${w},${n},${e});`,
-    `  node["highway"="crossing"]["crossing"~"^(traffic_signals|pedestrian_signals)$"](${s},${w},${n},${e});`,
-    `  node["crossing:signals"~"^(yes|separate|dedicated)$"](${s},${w},${n},${e});`,
     `  node["bicycle_signals"="yes"](${s},${w},${n},${e});`,
     ');',
     'out body;',
@@ -414,7 +441,7 @@ export function mergeProximitySignalsIntoRoute(
     ) {
       continue;
     }
-    if (Object.keys(sig.tags).length > 0 && !isTrafficSignalNode(sig.tags)) {
+    if (Object.keys(sig.tags).length > 0 && !isIntersectionProximitySignal(sig.tags)) {
       continue;
     }
 
