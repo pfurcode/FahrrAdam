@@ -1,7 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="28" fill="#0f766e"/>
-  <path d="M22 96C38 96 42 54 64 54C86 54 90 32 106 32" stroke="#99f6e4" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="38" cy="86" r="14" stroke="#ffffff" stroke-width="6"/>
-  <circle cx="90" cy="86" r="14" stroke="#ffffff" stroke-width="6"/>
-  <path d="M38 86L56 58H78L90 86M56 58L66 86M74 48H86" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="fa-bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="55%" stop-color="#00875a"/>
+      <stop offset="100%" stop-color="#046c4e"/>
+    </linearGradient>
+    <linearGradient id="fa-path" x1="18" y1="100" x2="110" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a7f3d0" stop-opacity="0.32"/>
+      <stop offset="50%" stop-color="#6ee7b7" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#d1fae5" stop-opacity="0.88"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded squircle app badge -->
+  <rect width="128" height="128" rx="30" fill="url(#fa-bg)"/>
+  <!-- Smooth flowing route curve -->
+  <path d="M18 98C36 98 42 52 64 52C86 52 92 28 110 28" stroke="url(#fa-path)" stroke-width="10" stroke-linecap="round"/>
+  <!-- Bicycle wheels -->
+  <circle cx="36" cy="88" r="15" stroke="#ffffff" stroke-width="6.5"/>
+  <circle cx="92" cy="88" r="15" stroke="#ffffff" stroke-width="6.5"/>
+  <!-- Geometric "A" (Adam) bicycle frame connecting both wheels -->
+  <path d="M36 88L64 34L92 88" stroke="#ffffff" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- "A" crossbar / top tube -->
+  <path d="M47 68H81" stroke="#a7f3d0" stroke-width="6.5" stroke-linecap="round"/>
+  <!-- Minimalist handlebar accent at apex -->
+  <path d="M58 34H74" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
 </svg>
