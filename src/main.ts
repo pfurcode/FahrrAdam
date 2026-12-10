@@ -1,10 +1,24 @@
 import './styles/main.css';
+import './styles/navigation.css';
 import {
   HAMBURG_CENTER,
   HAMBURG_DEMO_ROUTES,
   RIDER_PRESETS,
 } from './data/hamburgPresets';
 import { MapController, type BasemapMode } from './map/mapController';
+import { NavigationEngine } from './navigation/navigationEngine';
+import { RouteSimulator } from './navigation/routeSimulator';
+import type {
+  GpsStatus,
+  NavigationCameraMode,
+  NavigationHudState,
+  NavigationMapPose,
+  NavigationPositionInput,
+  NavigationSnapshot,
+  NavigationSourceMode,
+  SimulationSpeed,
+} from './navigation/types';
+import { VoiceGuide, WakeLockManager } from './navigation/voiceGuide';
 import { calculateRouteComparison } from './routing/brouterClient';
 import { reverseGeocode } from './routing/geocoder';
 import { downloadGeoJson, downloadGpx } from './routing/gpxExport';
@@ -21,6 +35,7 @@ import type {
   Waypoint,
 } from './types';
 import { HelpDialog } from './ui/helpDialog';
+import { NavigationHud } from './ui/navigationHud';
 import { ResultsPanel } from './ui/resultsPanel';
 import {
   deleteFavoriteRoute,
@@ -74,6 +89,43 @@ let mapController: MapController;
 let waypointsPanel: WaypointsPanel;
 let resultsPanel: ResultsPanel;
 let helpDialog: HelpDialog;
+let navigationHud: NavigationHud;
+
+let navEngine: NavigationEngine | null = null;
+let navSimulator: RouteSimulator | null = null;
+let navGpsWatchId: number | null = null;
+let navRecalcAbortController: AbortController | null = null;
+let navReturnFocusEl: HTMLElement | null = null;
+const voiceGuide = new VoiceGuide({ enabled: true });
+const wakeLockManager = new WakeLockManager();
+
+interface NavRuntimeState {
+  active: boolean;
+  snapshot: NavigationSnapshot | null;
+  sourceMode: NavigationSourceMode;
+  cameraMode: NavigationCameraMode;
+  followCamera: boolean;
+  voiceEnabled: boolean;
+  wakeLockActive: boolean;
+  simSpeed: SimulationSpeed;
+  gpsStatus: GpsStatus;
+  gpsError: string | null;
+  recalculating: boolean;
+}
+
+const navState: NavRuntimeState = {
+  active: false,
+  snapshot: null,
+  sourceMode: 'gps',
+  cameraMode: 'heading-up',
+  followCamera: true,
+  voiceEnabled: true,
+  wakeLockActive: false,
+  simSpeed: 2,
+  gpsStatus: 'idle',
+  gpsError: null,
+  recalculating: false,
+};
 
 let routeAbortController: AbortController | null = null;
 let routeDebounceTimer: number | null = null;
@@ -398,6 +450,15 @@ function renderShell(): void {
           </button>
           <button
             type="button"
+            class="map-pill btn--nav"
+            id="btn-navigate"
+            disabled
+            title="Start live turn-by-turn navigation or ride preview (N)"
+          >
+            🧭 Navigate
+          </button>
+          <button
+            type="button"
             class="map-pill"
             id="btn-follow-gps"
             aria-pressed="false"
@@ -585,6 +646,10 @@ function syncResultsPanel(): void {
   const btnFit = document.getElementById('btn-fit-route') as HTMLButtonElement | null;
   if (btnFit) {
     btnFit.disabled = state.comparison === null;
+  }
+  const btnNav = document.getElementById('btn-navigate') as HTMLButtonElement | null;
+  if (btnNav) {
+    btnNav.disabled = state.comparison === null;
   }
 
   resultsPanel.render({
@@ -846,6 +911,9 @@ function swapWaypoints(): void {
 }
 
 function clearRoute(): void {
+  if (navState.active) {
+    stopNavigation(false);
+  }
   cancelPendingRouteCalculation();
   cancelAllReverseGeocodes();
   gpsStartToken++;
@@ -882,6 +950,355 @@ function stopGpsWatch(): void {
     navigator.geolocation.clearWatch(state.gpsWatchId);
     state.gpsWatchId = null;
   }
+}
+
+function getActiveAnalyzedRoute(): AnalyzedRoute | null {
+  if (!state.comparison) return null;
+  return state.activeRouteId === 'smooth'
+    ? state.comparison.smooth
+    : state.comparison.standard;
+}
+
+function buildNavHudState(): NavigationHudState {
+  return {
+    active: navState.active,
+    snapshot: navState.snapshot,
+    sourceMode: navState.sourceMode,
+    cameraMode: navState.cameraMode,
+    followCamera: navState.followCamera,
+    voiceEnabled: navState.voiceEnabled,
+    voiceSupported: voiceGuide.isSupported(),
+    wakeLockActive: navState.wakeLockActive,
+    simPlaying: navSimulator?.isPlaying() ?? false,
+    simSpeed: navState.simSpeed,
+    gpsStatus: navState.gpsStatus,
+    gpsError: navState.gpsError,
+    recalculating: navState.recalculating,
+  };
+}
+
+function syncNavigationHud(): void {
+  navigationHud.render(buildNavHudState());
+}
+
+function buildMapPoseFromSnapshot(snapshot: NavigationSnapshot): NavigationMapPose {
+  return {
+    position: snapshot.offRoute ? snapshot.rawPosition : snapshot.snappedPosition,
+    rawPosition: snapshot.rawPosition,
+    bearingDeg: snapshot.headingDeg,
+    accuracyMeters: snapshot.accuracyMeters,
+    distanceAlongRouteMeters: snapshot.distanceAlongRouteMeters,
+    nextCue: snapshot.arrived ? null : snapshot.currentCue,
+    offRoute: snapshot.offRoute,
+    cameraMode: navState.cameraMode,
+    followCamera: navState.followCamera,
+  };
+}
+
+function applyNavigationSnapshot(snapshot: NavigationSnapshot, speak = true): void {
+  const prevCueIndex = navState.snapshot?.currentCueIndex ?? -1;
+  const prevArrived = navState.snapshot?.arrived ?? false;
+
+  navState.snapshot = snapshot;
+  mapController.updateNavigationPose(buildMapPoseFromSnapshot(snapshot));
+  syncNavigationHud();
+
+  if (speak) {
+    voiceGuide.processSnapshot(snapshot);
+  }
+
+  if (snapshot.arrived && !prevArrived) {
+    announce('You have arrived at your destination');
+  } else if (snapshot.currentCueIndex !== prevCueIndex) {
+    announce(
+      `Next: ${snapshot.currentCue.text} in ${formatDistance(snapshot.distanceToNextTurnMeters)}`,
+    );
+  }
+}
+
+function stopNavGpsWatch(): void {
+  if (navGpsWatchId !== null) {
+    navigator.geolocation.clearWatch(navGpsWatchId);
+    navGpsWatchId = null;
+  }
+}
+
+function startNavGpsWatch(): void {
+  stopNavGpsWatch();
+  if (!('geolocation' in navigator)) {
+    navState.gpsStatus = 'error';
+    navState.gpsError = 'Geolocation is not supported in this browser.';
+    syncNavigationHud();
+    return;
+  }
+
+  navState.gpsStatus = 'locating';
+  navState.gpsError = null;
+  syncNavigationHud();
+
+  navGpsWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      if (!navState.active || navState.sourceMode !== 'gps' || !navEngine) return;
+      navState.gpsStatus = 'tracking';
+      navState.gpsError = null;
+      const input: NavigationPositionInput = {
+        lng: pos.coords.longitude,
+        lat: pos.coords.latitude,
+        headingDeg: pos.coords.heading,
+        speedMps: pos.coords.speed,
+        accuracyMeters: pos.coords.accuracy,
+        timestampMs: pos.timestamp || Date.now(),
+      };
+      const snap = navEngine.updatePosition(input);
+      applyNavigationSnapshot(snap, true);
+    },
+    (err) => {
+      if (!navState.active || navState.sourceMode !== 'gps') return;
+      stopNavGpsWatch();
+      navState.gpsStatus = 'error';
+      navState.gpsError = err.message || 'Could not determine GPS location.';
+      syncNavigationHud();
+    },
+    { enableHighAccuracy: true, maximumAge: 1500, timeout: 12000 },
+  );
+}
+
+function attachRouteToNavigation(route: AnalyzedRoute): void {
+  navSimulator?.destroy();
+  navEngine = new NavigationEngine(route);
+  voiceGuide.reset();
+
+  navSimulator = new RouteSimulator({
+    route,
+    speed: navState.simSpeed,
+    onTick: (input) => {
+      if (!navState.active || navState.sourceMode !== 'simulate' || !navEngine) return;
+      const snap = navEngine.updatePosition(input);
+      applyNavigationSnapshot(snap, true);
+    },
+    onFinish: () => {
+      syncNavigationHud();
+    },
+  });
+}
+
+function setNavigationSourceMode(mode: NavigationSourceMode, autoPlaySim = true): void {
+  if (!navState.active || !navEngine) return;
+  if (navState.sourceMode === mode) {
+    if (mode === 'simulate' && autoPlaySim && navSimulator && !navSimulator.isPlaying()) {
+      navSimulator.start();
+      syncNavigationHud();
+    }
+    return;
+  }
+
+  navState.sourceMode = mode;
+  navState.followCamera = true;
+  navState.gpsError = null;
+
+  if (mode === 'simulate') {
+    stopNavGpsWatch();
+    navState.gpsStatus = 'idle';
+    const currentDist = navState.snapshot?.distanceAlongRouteMeters ?? 0;
+    navSimulator?.setDistance(currentDist);
+    if (autoPlaySim) {
+      navSimulator?.start();
+    }
+    const snap = navEngine.getSnapshotAtDistance(currentDist, 5.0);
+    applyNavigationSnapshot(snap, false);
+    announce('Switched to interactive ride preview');
+  } else {
+    navSimulator?.pause();
+    startNavGpsWatch();
+    announce('Switched to live GPS navigation');
+  }
+}
+
+function jumpNavigationToCue(cueIndex: number): void {
+  if (!navState.active || !navEngine) return;
+  const cues = navEngine.getCues();
+  if (cues.length === 0) return;
+
+  const clamped = Math.max(0, Math.min(cues.length - 1, cueIndex));
+  if (navState.sourceMode === 'gps') {
+    stopNavGpsWatch();
+    navState.sourceMode = 'simulate';
+    navState.gpsStatus = 'idle';
+    navState.gpsError = null;
+  }
+  navSimulator?.pause();
+  navState.followCamera = true;
+  voiceGuide.reset();
+
+  const snap = navEngine.getSnapshotAtCueIndex(clamped);
+  navSimulator?.setDistance(snap.distanceAlongRouteMeters);
+  applyNavigationSnapshot(snap, false);
+}
+
+function handleRecalculateFromGps(): void {
+  if (!navState.active || navState.recalculating || !navState.snapshot) return;
+  const currentPos = navState.snapshot.rawPosition;
+  const dest = state.waypoints[state.waypoints.length - 1];
+  if (!dest || !Number.isFinite(dest.lng) || !Number.isFinite(dest.lat)) return;
+
+  navRecalcAbortController?.abort();
+  const controller = new AbortController();
+  navRecalcAbortController = controller;
+
+  navState.recalculating = true;
+  syncNavigationHud();
+  announce('Recalculating smooth bike route from your current position');
+
+  const startId = state.waypoints[0]?.id ?? 'wp-start';
+  const recalcWaypoints: Waypoint[] = [
+    {
+      id: startId,
+      lng: currentPos.lng,
+      lat: currentPos.lat,
+      label: `${currentPos.lat.toFixed(4)}, ${currentPos.lng.toFixed(4)}`,
+    },
+    dest,
+  ];
+
+  void (async () => {
+    try {
+      const comparison = await calculateRouteComparison(
+        recalcWaypoints,
+        state.prefs,
+        controller.signal,
+      );
+      if (controller.signal.aborted || !navState.active) return;
+
+      state.waypoints = recalcWaypoints;
+      state.comparison = comparison;
+      waypointsPanel.render(state.waypoints, true);
+      mapController.setWaypoints(state.waypoints);
+      mapController.renderComparison(comparison, state.activeRouteId, false);
+      syncResultsPanel();
+
+      const updatedRoute =
+        state.activeRouteId === 'smooth' ? comparison.smooth : comparison.standard;
+      attachRouteToNavigation(updatedRoute);
+      navState.recalculating = false;
+      navState.followCamera = true;
+
+      const snap = navEngine!.updatePosition({
+        lng: currentPos.lng,
+        lat: currentPos.lat,
+        timestampMs: Date.now(),
+      });
+      applyNavigationSnapshot(snap, false);
+      if (navState.voiceEnabled) {
+        voiceGuide.speakNow('Route recalculated.');
+      }
+      announce('Route recalculated from your current location');
+      void resolveWaypointLabel(startId, currentPos);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      navState.recalculating = false;
+      navState.gpsError =
+        err instanceof Error ? err.message : 'Could not recalculate route.';
+      syncNavigationHud();
+      announce('Could not recalculate route');
+    } finally {
+      if (navRecalcAbortController === controller) {
+        navRecalcAbortController = null;
+      }
+    }
+  })();
+}
+
+function startNavigation(routeOverride?: AnalyzedRoute): void {
+  const route = routeOverride ?? getActiveAnalyzedRoute();
+  if (!route) {
+    showToast('Calculate a route first to start turn-by-turn navigation.');
+    return;
+  }
+
+  navReturnFocusEl =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+  // Pause planning-mode GPS dot so navigation puck is the single rider indicator
+  if (state.gpsWatchId !== null) {
+    stopGpsWatch();
+    mapController.clearGpsLocation();
+    document.getElementById('btn-follow-gps')?.setAttribute('aria-pressed', 'false');
+  }
+
+  navState.active = true;
+  navState.cameraMode = 'heading-up';
+  navState.followCamera = true;
+  navState.recalculating = false;
+  navState.gpsError = null;
+  navState.sourceMode = 'geolocation' in navigator ? 'gps' : 'simulate';
+
+  attachRouteToNavigation(route);
+
+  const shell = document.querySelector('.app-shell');
+  shell?.classList.add('is-navigating');
+  mapController.setNavigationMode(true);
+
+  const initialSnap = navEngine!.getInitialSnapshot();
+  applyNavigationSnapshot(initialSnap, false);
+  // Re-sync camera after fullscreen layout reflow so MapLibre centers on full viewport
+  window.requestAnimationFrame(() => {
+    if (navState.active && navState.snapshot) {
+      mapController.updateNavigationPose(buildMapPoseFromSnapshot(navState.snapshot));
+    }
+  });
+
+  if (navState.sourceMode === 'gps') {
+    startNavGpsWatch();
+  } else {
+    navSimulator?.start();
+    syncNavigationHud();
+  }
+
+  void wakeLockManager.acquire().then((acquired) => {
+    if (!navState.active) return;
+    navState.wakeLockActive = acquired;
+    syncNavigationHud();
+  });
+
+  navigationHud.focusPrimaryControl();
+  announce(
+    `Turn-by-turn navigation started for ${route.name}. ${initialSnap.currentCue.text}.`,
+  );
+}
+
+function stopNavigation(restoreFocus = true): void {
+  if (!navState.active) return;
+
+  navState.active = false;
+  navState.recalculating = false;
+  navState.gpsStatus = 'idle';
+  navState.gpsError = null;
+  navState.wakeLockActive = false;
+
+  stopNavGpsWatch();
+  navRecalcAbortController?.abort();
+  navRecalcAbortController = null;
+
+  navSimulator?.destroy();
+  navSimulator = null;
+  navEngine = null;
+  voiceGuide.reset();
+  void wakeLockManager.release();
+
+  const shell = document.querySelector('.app-shell');
+  shell?.classList.remove('is-navigating');
+  mapController.setNavigationMode(false);
+  mapController.clearNavigationState();
+
+  navState.snapshot = null;
+  syncNavigationHud();
+  syncMapInsets();
+
+  if (restoreFocus && navReturnFocusEl?.isConnected) {
+    navReturnFocusEl.focus();
+  }
+  navReturnFocusEl = null;
+  announce('Exited turn-by-turn navigation');
 }
 
 function toggleGpsFollow(): void {
@@ -1119,6 +1536,10 @@ function bindEvents(): void {
     }
   });
 
+  document.getElementById('btn-navigate')?.addEventListener('click', () => {
+    startNavigation();
+  });
+
   document.getElementById('btn-follow-gps')?.addEventListener('click', toggleGpsFollow);
 
   document.getElementById('sheet-summary-strip')?.addEventListener('click', () => {
@@ -1136,6 +1557,12 @@ function bindEvents(): void {
     if (document.querySelector('.map-context-menu:not([hidden])')) return;
     if (isEditableElement(e.target)) return;
 
+    if (e.key === 'Escape' && navState.active) {
+      e.preventDefault();
+      stopNavigation();
+      return;
+    }
+
     if (e.key === '?') {
       e.preventDefault();
       helpDialog.open();
@@ -1143,6 +1570,36 @@ function bindEvents(): void {
     }
 
     const lower = e.key.toLowerCase();
+    if (lower === 'n') {
+      if (navState.active) {
+        e.preventDefault();
+        stopNavigation();
+      } else if (state.comparison) {
+        e.preventDefault();
+        startNavigation();
+      }
+      return;
+    }
+
+    if (navState.active) {
+      if (e.key === 'ArrowRight' && navState.snapshot) {
+        e.preventDefault();
+        jumpNavigationToCue(navState.snapshot.currentCueIndex + 1);
+      } else if (e.key === 'ArrowLeft' && navState.snapshot) {
+        e.preventDefault();
+        jumpNavigationToCue(navState.snapshot.currentCueIndex - 1);
+      } else if (
+        e.key === ' ' &&
+        navState.sourceMode === 'simulate' &&
+        !(e.target instanceof HTMLButtonElement)
+      ) {
+        e.preventDefault();
+        navSimulator?.toggle();
+        syncNavigationHud();
+      }
+      return;
+    }
+
     if (lower === 's') {
       e.preventDefault();
       swapWaypoints();
@@ -1163,6 +1620,7 @@ function bindEvents(): void {
   });
 
   window.addEventListener('pagehide', () => {
+    stopNavigation(false);
     stopGpsWatch();
     cancelPendingRouteCalculation();
     cancelAllReverseGeocodes();
@@ -1208,6 +1666,72 @@ function bootstrap(): void {
     onSelectRoute: setActiveRoute,
     onContextAction: handleContextAction,
     onRouteHover: handleRouteHover,
+    onUserMapInteraction: () => {
+      if (!navState.active || !navState.followCamera) return;
+      navState.followCamera = false;
+      syncNavigationHud();
+    },
+  });
+
+  const mapStageEl = document.querySelector<HTMLElement>('.map-stage');
+  if (!mapStageEl) throw new Error('Map stage container missing.');
+
+  navigationHud = new NavigationHud(mapStageEl, {
+    onExit: () => stopNavigation(),
+    onToggleVoice: () => {
+      navState.voiceEnabled = !navState.voiceEnabled;
+      voiceGuide.setEnabled(navState.voiceEnabled);
+      syncNavigationHud();
+      announce(navState.voiceEnabled ? 'Voice guidance enabled' : 'Voice guidance muted');
+    },
+    onToggleCameraMode: () => {
+      navState.cameraMode =
+        navState.cameraMode === 'heading-up' ? 'north-up' : 'heading-up';
+      navState.followCamera = true;
+      if (navState.snapshot) {
+        mapController.updateNavigationPose(buildMapPoseFromSnapshot(navState.snapshot));
+      }
+      syncNavigationHud();
+      announce(
+        navState.cameraMode === 'heading-up'
+          ? '3D heading-up camera mode'
+          : 'North-up camera mode',
+      );
+    },
+    onRecenter: () => {
+      navState.followCamera = true;
+      if (navState.snapshot) {
+        mapController.updateNavigationPose(buildMapPoseFromSnapshot(navState.snapshot));
+      }
+      syncNavigationHud();
+    },
+    onToggleSourceMode: (mode) => setNavigationSourceMode(mode, true),
+    onToggleSimPlay: () => {
+      if (!navState.active || !navSimulator) return;
+      if (navState.sourceMode !== 'simulate') {
+        setNavigationSourceMode('simulate', true);
+        return;
+      }
+      navSimulator.toggle();
+      syncNavigationHud();
+    },
+    onCycleSimSpeed: () => {
+      const order: SimulationSpeed[] = [1, 2, 5];
+      const nextIdx = (order.indexOf(navState.simSpeed) + 1) % order.length;
+      navState.simSpeed = order[nextIdx];
+      navSimulator?.setSpeed(navState.simSpeed);
+      syncNavigationHud();
+    },
+    onStepPrev: () => {
+      if (!navState.snapshot) return;
+      jumpNavigationToCue(navState.snapshot.currentCueIndex - 1);
+    },
+    onStepNext: () => {
+      if (!navState.snapshot) return;
+      jumpNavigationToCue(navState.snapshot.currentCueIndex + 1);
+    },
+    onSelectCue: (cueIndex) => jumpNavigationToCue(cueIndex),
+    onRecalculateFromGps: handleRecalculateFromGps,
   });
 
   const waypointListEl = document.getElementById('waypoint-list');
@@ -1248,6 +1772,7 @@ function bootstrap(): void {
     },
     onShare: handleShare,
     onToggleFavorite: handleToggleFavorite,
+    onStartNavigation: (route) => startNavigation(route),
     onRetry: () => scheduleRouteCalculation(false),
   });
 

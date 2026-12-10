@@ -63,6 +63,10 @@ export class HelpDialog {
                 <dd>Switch between FahrrAdam Smooth and Standard Bike</dd>
               </div>
               <div class="shortcut-row">
+                <dt><kbd>N</kbd></dt>
+                <dd>Start or exit live turn-by-turn navigation mode</dd>
+              </div>
+              <div class="shortcut-row">
                 <dt><kbd>F</kbd></dt>
                 <dd>Fit active routes into map view</dd>
               </div>
@@ -88,6 +92,7 @@ export class HelpDialog {
               <li>Drag <strong>A</strong>, <strong>B</strong>, or via markers to fine-tune your path.</li>
               <li>Click any colored route segment to inspect its raw OSM tags, or click a surface legend item to highlight it on the map.</li>
               <li>Hover or click the elevation profile or any turn-by-turn cue to inspect that exact spot.</li>
+              <li>Click <strong>Start Turn-by-Turn Navigation</strong> (or press <kbd>N</kbd>) for full-screen live GPS guidance, voice cues, cobblestone alerts, or an interactive ride preview simulation.</li>
             </ul>
           </section>
         </div>

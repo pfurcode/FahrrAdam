@@ -38,6 +38,7 @@ export interface ResultsPanelCallbacks {
   onExportGeoJson: (route: AnalyzedRoute) => void;
   onShare: () => void;
   onToggleFavorite: (route: AnalyzedRoute) => void;
+  onStartNavigation?: (route: AnalyzedRoute) => void;
   onRetry?: () => void;
 }
 
@@ -688,6 +689,17 @@ export class ResultsPanel {
         <div class="cues-list" data-ref="cues-list"></div>
       </details>
 
+      <div class="nav-cta-row">
+        <button
+          type="button"
+          class="btn btn--nav"
+          id="btn-start-navigation"
+          title="Open live turn-by-turn navigation & ride preview (N)"
+        >
+          🧭 Start Turn-by-Turn Navigation
+        </button>
+      </div>
+
       <div class="export-row">
         <button type="button" class="btn btn--primary" id="btn-export-gpx" title="Download GPX with turn waypoints">
           ⬇ GPX
@@ -765,6 +777,10 @@ export class ResultsPanel {
       this.clearHighlight();
     });
 
+    root.querySelector<HTMLButtonElement>('#btn-start-navigation')?.addEventListener('click', () => {
+      const active = this.getActiveRoute();
+      if (active) this.callbacks.onStartNavigation?.(active);
+    });
     root.querySelector<HTMLButtonElement>('#btn-export-gpx')?.addEventListener('click', () => {
       const active = this.getActiveRoute();
       if (active) this.callbacks.onExportGpx(active);

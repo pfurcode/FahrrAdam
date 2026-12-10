@@ -90,6 +90,17 @@
 }
 
 /* Primary "Navigate" CTA button variant (ResultsPanel & floating map controls) */
+.nav-cta-row {
+  display: flex;
+}
+
+.nav-cta-row .btn--nav {
+  inline-size: 100%;
+  justify-content: center;
+  min-block-size: 2.55rem;
+  font-size: 0.9rem;
+}
+
 .btn--nav {
   background: var(--nav-cta-bg);
   border-color: var(--nav-cta-bg);
@@ -997,15 +1008,8 @@ progress.nav-progress::-moz-progress-bar {
 /* MapLibre Rider Chevron Puck Marker */
 .nav-rider-puck {
   position: relative;
-  inline-size: 38px;
-  block-size: 38px;
-  border-radius: 50%;
-  background: #0f766e;
-  color: #ffffff;
-  border: 3px solid #ffffff;
-  box-shadow:
-    0 4px 14px rgba(0, 0, 0, 0.36),
-    0 0 0 1px rgba(15, 118, 110, 0.35);
+  inline-size: 44px;
+  block-size: 44px;
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -1015,24 +1019,11 @@ progress.nav-progress::-moz-progress-bar {
 .nav-rider-puck::before {
   content: '';
   position: absolute;
-  inset: -8px;
+  inset: -4px;
   border-radius: 50%;
   background: rgba(15, 118, 110, 0.28);
   z-index: -1;
   animation: nav-puck-pulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.nav-rider-puck svg {
-  inline-size: 20px;
-  block-size: 20px;
-  display: block;
-}
-
-.nav-rider-puck.is-off-route {
-  background: #d97706;
-  box-shadow:
-    0 4px 14px rgba(185, 28, 28, 0.42),
-    0 0 0 1px rgba(217, 119, 6, 0.5);
 }
 
 .nav-rider-puck.is-off-route::before {
